@@ -1,0 +1,3 @@
+# Explicit authorization and publication boundary
+
+Authorization is based on active workspace membership, ownership, or an explicit grant and is re-evaluated for each operation and atomically for writes; administrator status alone does not grant access to workspace content. Drafts are private, while publication creates immutable revisions and sharing requires owner approval plus recipient-admin acceptance. This deliberately favors explicit, revocable access over implicit tenant-wide visibility, and keeps audit and authorization decisions at the server boundary. The exact policy matrix is captured in task 0005; this ADR does not claim that controls have been implemented or verified.

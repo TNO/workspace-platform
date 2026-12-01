@@ -1,0 +1,23 @@
+# 0010 Admin SPA and client UI
+
+Status: open
+Priority: medium
+Subsystem: frontend
+Depends on: 0005, 0007, 0008
+Owner: unassigned
+Agent: unassigned
+
+## Context
+Provide a dedicated, accessible administration experience for managed instances without relying on client-side controls for security.
+
+## Acceptance Criteria
+- Admin SPA supports workspace, membership, invitation, policy, directory, share-approval, audit, retention, and privacy workflows.
+- Authorization is enforced by APIs; direct navigation or crafted client requests cannot bypass it.
+- Shared client UI is keyboard accessible, labeled, and localizable; key flows have automated tests.
+- Admin content and actions follow the same least-privilege and audit requirements as APIs.
+
+## Implementation Notes
+- Managed route layout is domain SPA at `/`, admin at `/admin/`, and API at `/api/v1/`; static/navigation fallback is explicit and unknown API paths return JSON 404.
+
+## Agent Notes
+- Not started.

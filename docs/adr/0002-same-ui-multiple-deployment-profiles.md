@@ -1,0 +1,3 @@
+# Same UI across deployment profiles
+
+Standalone and managed modes use the same frontend source, but standalone consumers retain a true offline/local mode with no runtime API dependency. Managed instances serve the domain SPA at `/`, the admin SPA at `/admin/`, and a same-origin API at `/api/v1/`; static/navigation fallback is explicit and unknown API paths return JSON 404. Standalone is the existing Pages plus local browser storage profile; Pilot and Government are deployment candidates with per-instance resources, not shared services. This keeps the consumer UI reusable without coupling offline use to a backend or a provider.

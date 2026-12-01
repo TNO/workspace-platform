@@ -1,0 +1,23 @@
+# 0017 PAX managed integration
+
+Status: open
+Priority: medium
+Subsystem: consumer
+Depends on: 0004, 0005, 0006, 0007, 0008, 0011
+Owner: unassigned
+Agent: unassigned
+
+## Context
+Add an opt-in managed mode for PAX while retaining its standalone editor and local workflow.
+
+## Acceptance Criteria
+- Same editor source supports standalone and managed providers with explicit mode selection.
+- Managed mode uses immutable taxonomy snapshots, classification/dependency checks, federation permissions, and conflict UI.
+- Revocation and workspace switch clear managed in-memory content; no cloud content is persisted in browser cache.
+- Tests cover role-based access, classification, sharing, and conflict/revocation behavior.
+
+## Implementation Notes
+- No automatic LLM, analytics, or third-party transmission. Managed mode is for synthetic/non-sensitive Pilot data only until approved.
+
+## Agent Notes
+- Not started.

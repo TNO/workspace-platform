@@ -1,0 +1,23 @@
+# 0019 Scenario Spark integration
+
+Status: open
+Priority: medium
+Subsystem: consumer
+Depends on: 0002, 0016
+Owner: unassigned
+Agent: unassigned
+
+## Context
+Adopt the same browser SDK in Scenario Spark after PAX validates the consumer integration approach.
+
+## Acceptance Criteria
+- Independent deployment uses its own instance resources and the shared SDK without introducing cross-app runtime dependencies.
+- Existing offline mode, CLI, import/export/reset, and localization remain functional.
+- Scenario Spark boxes/personas remain consumer-owned types; server package does not encode them.
+- Regression tests verify independent deployment and no runtime network requirement in standalone mode.
+
+## Implementation Notes
+- Scenario Spark is the second consumer. Do not add inter-instance federation or shared user accounts.
+
+## Agent Notes
+- Not started.

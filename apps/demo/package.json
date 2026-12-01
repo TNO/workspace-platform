@@ -1,0 +1,17 @@
+{
+  "name": "@workspace-platform/demo",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "mithril": "^2.3.8",
+    "mithril-materialized": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/mithril": "^2.2.2",
+    "vite": "^6.4.1"
+  }
+}
