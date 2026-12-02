@@ -1,6 +1,6 @@
 # 0010 Admin SPA and client UI
 
-Status: blocked
+Status: open
 Priority: medium
 Subsystem: frontend
 Depends on: 0005, 0007, 0008
@@ -21,3 +21,4 @@ Provide a dedicated, accessible administration experience for managed instances 
 
 ## Agent Notes
 - Blocked on 0008: the required in-instance sharing workflows are not complete.
+- 2026-12-02: Unblocked by completion of 0008; policy, retention, and privacy capabilities still depend on the decisions tracked in 0013.
