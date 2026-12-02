@@ -10,9 +10,9 @@ The sequence prioritizes a usable contract and local demo, then framework capabi
 - [x] 0005 Workspaces, RBAC, and invitations *(needs 0003, 0004)*
 - [x] 0006 CRUD and delta sync *(needs 0003, 0005)*
 - [x] 0007 Drafts and publication
-- [ ] 0008 In-instance federation *(needs 0007)*
+- [x] 0008 In-instance federation *(needs 0007)*
 - [ ] 0009 Presence and conflict UI *(needs 0006)*
-- [ ] 0010 Admin SPA and client UI *(blocked — needs 0008)*
+- [ ] 0010 Admin SPA and client UI *(needs 0008)*
 
 ## Milestone 2 — Providers and operations
 - [ ] 0011 D1 and Worker template *(needs 0003, 0006)*

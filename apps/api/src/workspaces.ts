@@ -91,6 +91,25 @@ export function createWorkspaceApi({
     return null;
   }
 
+  for (const path of [
+    '/api/v1/workspaces/:workspaceId/directory',
+    '/api/v1/workspaces/:workspaceId/shares',
+    '/api/v1/workspaces/:workspaceId/shares/*',
+    '/api/v1/workspaces/:workspaceId/share-requests',
+    '/api/v1/workspaces/:workspaceId/received',
+  ]) {
+    app.use(path, async (context, next) => {
+      const workspaceId = context.req.param('workspaceId');
+      if (!workspaceId) return jsonResponseError(context, 'invalid_request', 400);
+      if (!storage.getMembership(workspaceId, context.get('principal'))?.active) {
+        return jsonResponseError(context, 'forbidden', 403);
+      }
+      const limited = rateLimit(context, workspaceId, 'federation', 120);
+      if (limited) return limited;
+      await next();
+    });
+  }
+
   app.post('/api/v1/workspaces', async (context) => {
     const body: unknown = await context.req.json().catch(() => null);
     if (!isRecord(body) || typeof body.name !== 'string' || !body.name.trim()
@@ -135,6 +154,80 @@ export function createWorkspaceApi({
       updatedAt: workspace.updatedAt,
     });
   });
+
+  app.get('/api/v1/workspaces/:workspaceId/directory', (context) =>
+    context.json(storage.listDirectory(context.req.param('workspaceId'), context.get('principal'))));
+
+  app.put('/api/v1/workspaces/:workspaceId/directory', async (context) => {
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!isRecord(body) || typeof body.listed !== 'boolean') {
+      return jsonResponseError(context, 'invalid_request', 400);
+    }
+    storage.setDirectoryListed(context.req.param('workspaceId'), context.get('principal'), body.listed);
+    return context.body(null, 204);
+  });
+
+  app.post('/api/v1/workspaces/:workspaceId/shares', async (context) => {
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!isRecord(body) || typeof body.targetWorkspaceId !== 'string' || !body.targetWorkspaceId
+      || typeof body.documentId !== 'string' || !body.documentId || typeof body.allowFork !== 'boolean') {
+      return jsonResponseError(context, 'invalid_request', 400);
+    }
+    const id = randomUUID();
+    storage.offerShare({
+      id, sourceWorkspaceId: context.req.param('workspaceId'),
+      targetWorkspaceId: body.targetWorkspaceId, documentId: body.documentId,
+      actor: context.get('principal'), allowFork: body.allowFork,
+    });
+    return context.json({ id }, 201);
+  });
+
+  app.get('/api/v1/workspaces/:workspaceId/shares', (context) =>
+    context.json(storage.listShares(context.req.param('workspaceId'), context.get('principal'))));
+
+  app.post('/api/v1/workspaces/:workspaceId/share-requests', async (context) => {
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!isRecord(body) || typeof body.sourceWorkspaceId !== 'string' || !body.sourceWorkspaceId
+      || typeof body.documentId !== 'string' || !body.documentId) {
+      return jsonResponseError(context, 'invalid_request', 400);
+    }
+    const id = randomUUID();
+    storage.requestShare({
+      id, sourceWorkspaceId: body.sourceWorkspaceId, targetWorkspaceId: context.req.param('workspaceId'),
+      documentId: body.documentId, actor: context.get('principal'),
+    });
+    return context.json({ id }, 201);
+  });
+
+  app.post('/api/v1/workspaces/:workspaceId/shares/:shareId/approve', async (context) => {
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!isRecord(body) || typeof body.allowFork !== 'boolean') return jsonResponseError(context, 'invalid_request', 400);
+    storage.approveShare(context.req.param('workspaceId'), context.req.param('shareId'),
+      context.get('principal'), body.allowFork);
+    return context.body(null, 204);
+  });
+
+  app.post('/api/v1/workspaces/:workspaceId/shares/:shareId/accept', (context) => {
+    storage.acceptShare(context.req.param('workspaceId'), context.req.param('shareId'), context.get('principal'));
+    return context.body(null, 204);
+  });
+
+  app.post('/api/v1/workspaces/:workspaceId/shares/:shareId/revoke', (context) => {
+    storage.revokeShare(context.req.param('workspaceId'), context.req.param('shareId'), context.get('principal'));
+    return context.body(null, 204);
+  });
+
+  app.post('/api/v1/workspaces/:workspaceId/shares/:shareId/deny', (context) => {
+    storage.denyShare(context.req.param('workspaceId'), context.req.param('shareId'), context.get('principal'));
+    return context.body(null, 204);
+  });
+
+  app.post('/api/v1/workspaces/:workspaceId/shares/:shareId/fork', (context) =>
+    context.json(storage.forkReceivedDocument(context.req.param('workspaceId'),
+      context.req.param('shareId'), context.get('principal'), randomUUID()), 201));
+
+  app.get('/api/v1/workspaces/:workspaceId/received', (context) =>
+    context.json(storage.listReceivedDocuments(context.req.param('workspaceId'), context.get('principal'))));
 
   app.get('/api/v1/workspaces/:workspaceId/documents/:documentId', (context) => {
     const workspaceId = context.req.param('workspaceId');

@@ -47,6 +47,8 @@ The API exposes an injectable Hono router via `createWorkspaceApi({ storage, ver
 
 The managed routes cover workspace creation and metadata, membership/invitation management, document saves and deletion, publication, and snapshot/delta sync under `/api/v1/`. Document writes use per-document revisions and mutation IDs; access is rechecked in the SQLite transaction. Invitation secrets are returned only on creation, stored as hashes, and never written to audit entries. The standalone demo continues to use browser storage without these routes.
 
+In-instance federation is opt-in. Workspace owners can list workspace metadata in the directory and offer published documents to another workspace; recipient administrators must accept before members can read them. Recipient administrators can request documents from listed workspaces, but source-owner approval and recipient acceptance are still required. Received documents are read-only references to the current published revision; withdrawal or revocation removes access. They are separate from the workspace snapshot and delta feed: clients must refetch `/api/v1/workspaces/:workspaceId/received` to observe source updates or withdrawals and discard stale copies. An owner may explicitly allow an independent fork, which survives revocation. No received document can be re-shared directly.
+
 ## Decisions and security
 
 - Architecture decisions: [`docs/adr/`](docs/adr/)

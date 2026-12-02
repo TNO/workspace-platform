@@ -5,6 +5,7 @@ import type {
   AuditEntry,
   AcceptInvitation,
   CreateInvitation,
+  CreateShare,
   CreateWorkspace,
   DocumentRecord,
   GrantDocumentAccess,
@@ -15,6 +16,7 @@ import type {
   RateLimitRequest,
   SaveDocument,
   SaveWorkspaceContent,
+  ShareSummary,
   SetWorkspaceMembership,
   WorkspaceRecord,
   WorkspaceMembership,
@@ -32,7 +34,7 @@ import {
 
 export { AuthorizationError, InvitationRejectedError, MutationReplayError, RevisionConflictError };
 
-const LATEST_SCHEMA_VERSION = 4;
+const LATEST_SCHEMA_VERSION = 5;
 
 const migrations = [
   {
@@ -191,6 +193,29 @@ const migrations = [
           REFERENCES documents(workspace_id, id) ON DELETE RESTRICT
       );
       CREATE INDEX change_log_page_idx ON change_log(workspace_id, change_id);
+    `,
+  },
+  {
+    version: 5,
+    sql: `
+      ALTER TABLE workspaces ADD COLUMN directory_listed INTEGER NOT NULL DEFAULT 0
+        CHECK (directory_listed IN (0, 1));
+      CREATE TABLE shares (
+        id TEXT PRIMARY KEY,
+        source_workspace_id TEXT NOT NULL,
+        target_workspace_id TEXT NOT NULL,
+        document_id TEXT NOT NULL,
+        allow_fork INTEGER NOT NULL CHECK (allow_fork IN (0, 1)),
+        status TEXT NOT NULL CHECK (status IN ('requested', 'offered', 'accepted', 'denied', 'revoked')),
+        created_at TEXT NOT NULL,
+        CHECK (source_workspace_id <> target_workspace_id),
+        FOREIGN KEY (source_workspace_id, document_id)
+          REFERENCES documents(workspace_id, id) ON DELETE RESTRICT,
+        FOREIGN KEY (target_workspace_id) REFERENCES workspaces(id) ON DELETE RESTRICT
+      );
+      CREATE UNIQUE INDEX shares_active_document_idx
+        ON shares(source_workspace_id, target_workspace_id, document_id)
+        WHERE status IN ('requested', 'offered', 'accepted');
     `,
   },
 ] as const;
@@ -509,6 +534,216 @@ export function createSqliteStorage(db: DatabaseSync): WorkspaceStorage {
     },
     getWorkspace,
     getMembership,
+    setDirectoryListed(workspaceId, actor, listed) {
+      const createdAt = timestamp();
+      transaction(() => {
+        if (!actorHasMembership(db, workspaceId, actor, ['owner'])) throw new AuthorizationError();
+        db.prepare('UPDATE workspaces SET directory_listed = ? WHERE id = ?').run(listed ? 1 : 0, workspaceId);
+        insertAudit(db, {
+          workspaceId, actor, action: listed ? 'directory.enable' : 'directory.disable',
+          entityId: workspaceId, createdAt,
+        });
+      });
+    },
+    listDirectory(workspaceId, actor) {
+      if (!actorHasMembership(db, workspaceId, actor, ['owner', 'admin', 'editor', 'member'])) {
+        throw new AuthorizationError();
+      }
+      return db.prepare(`
+        SELECT id, name, description FROM workspaces
+        WHERE directory_listed = 1 AND id <> ? ORDER BY id
+      `).all(workspaceId).map((row) => ({
+        id: rowString(row, 'id'),
+        name: rowString(row, 'name'),
+        description: rowString(row, 'description'),
+      }));
+    },
+    offerShare(input: CreateShare) {
+      const createdAt = timestamp();
+      transaction(() => {
+        if (!actorHasMembership(db, input.sourceWorkspaceId, input.actor, ['owner'])) {
+          throw new AuthorizationError();
+        }
+        const document = db.prepare(`
+          SELECT 1 FROM documents WHERE workspace_id = ? AND id = ?
+            AND published_revision IS NOT NULL AND deleted_at IS NULL
+        `).get(input.sourceWorkspaceId, input.documentId);
+        const target = db.prepare('SELECT 1 FROM workspaces WHERE id = ?').get(input.targetWorkspaceId);
+        if (!document || !target || input.targetWorkspaceId === input.sourceWorkspaceId) {
+          throw new AuthorizationError();
+        }
+        const existing = db.prepare(`
+          SELECT 1 FROM shares WHERE source_workspace_id = ? AND target_workspace_id = ?
+            AND document_id = ? AND status IN ('requested', 'offered', 'accepted')
+        `).get(input.sourceWorkspaceId, input.targetWorkspaceId, input.documentId);
+        if (existing) throw new RevisionConflictError();
+        db.prepare(`
+          INSERT INTO shares
+            (id, source_workspace_id, target_workspace_id, document_id, allow_fork, status, created_at)
+          VALUES (?, ?, ?, ?, ?, 'offered', ?)
+        `).run(input.id, input.sourceWorkspaceId, input.targetWorkspaceId,
+          input.documentId, input.allowFork ? 1 : 0, createdAt);
+        insertAudit(db, { workspaceId: input.sourceWorkspaceId, actor: input.actor,
+          action: 'share.offer', entityId: input.id, createdAt });
+      });
+    },
+    requestShare(input) {
+      const createdAt = timestamp();
+      transaction(() => {
+        if (!actorHasMembership(db, input.targetWorkspaceId, input.actor, ['owner', 'admin'])) {
+          throw new AuthorizationError();
+        }
+        const document = db.prepare(`
+          SELECT 1 FROM documents d JOIN workspaces w ON w.id = d.workspace_id
+          WHERE d.workspace_id = ? AND d.id = ? AND w.directory_listed = 1
+            AND d.published_revision IS NOT NULL AND d.deleted_at IS NULL
+        `).get(input.sourceWorkspaceId, input.documentId);
+        if (!document || input.sourceWorkspaceId === input.targetWorkspaceId) throw new AuthorizationError();
+        const existing = db.prepare(`
+          SELECT 1 FROM shares WHERE source_workspace_id = ? AND target_workspace_id = ?
+            AND document_id = ? AND status IN ('requested', 'offered', 'accepted')
+        `).get(input.sourceWorkspaceId, input.targetWorkspaceId, input.documentId);
+        if (existing) throw new RevisionConflictError();
+        db.prepare(`
+          INSERT INTO shares
+            (id, source_workspace_id, target_workspace_id, document_id, allow_fork, status, created_at)
+          VALUES (?, ?, ?, ?, 0, 'requested', ?)
+        `).run(input.id, input.sourceWorkspaceId, input.targetWorkspaceId, input.documentId, createdAt);
+        insertAudit(db, { workspaceId: input.targetWorkspaceId, actor: input.actor,
+          action: 'share.request', entityId: input.id, createdAt });
+      });
+    },
+    approveShare(workspaceId, shareId, actor, allowFork) {
+      const createdAt = timestamp();
+      transaction(() => {
+        if (!actorHasMembership(db, workspaceId, actor, ['owner'])) throw new AuthorizationError();
+        const result = db.prepare(`
+          UPDATE shares SET status = 'offered', allow_fork = ?
+          WHERE id = ? AND source_workspace_id = ? AND status = 'requested'
+            AND EXISTS (SELECT 1 FROM documents d WHERE d.id = shares.document_id
+              AND d.workspace_id = shares.source_workspace_id
+              AND d.published_revision IS NOT NULL AND d.deleted_at IS NULL)
+        `).run(allowFork ? 1 : 0, shareId, workspaceId);
+        if (result.changes !== 1) throw new AuthorizationError();
+        insertAudit(db, { workspaceId, actor, action: 'share.approve', entityId: shareId, createdAt });
+      });
+    },
+    acceptShare(workspaceId, shareId, actor) {
+      const createdAt = timestamp();
+      transaction(() => {
+        if (!actorHasMembership(db, workspaceId, actor, ['owner', 'admin'])) throw new AuthorizationError();
+        const result = db.prepare(`
+          UPDATE shares SET status = 'accepted' WHERE id = ? AND target_workspace_id = ?
+            AND status = 'offered' AND EXISTS (
+              SELECT 1 FROM documents WHERE documents.id = shares.document_id
+                AND documents.workspace_id = shares.source_workspace_id
+                AND documents.published_revision IS NOT NULL AND documents.deleted_at IS NULL
+            )
+        `).run(shareId, workspaceId);
+        if (result.changes !== 1) throw new AuthorizationError();
+        insertAudit(db, { workspaceId, actor, action: 'share.accept', entityId: shareId, createdAt });
+        insertChange(db, { workspaceId, documentId: null, revision: null, kind: 'access', createdAt });
+      });
+    },
+    denyShare(workspaceId, shareId, actor) {
+      const createdAt = timestamp();
+      transaction(() => {
+        const share = db.prepare(`
+          SELECT source_workspace_id, target_workspace_id, status FROM shares WHERE id = ?
+        `).get(shareId);
+        if (!share || !(
+          workspaceId === rowString(share, 'source_workspace_id')
+            && rowString(share, 'status') === 'requested'
+            && actorHasMembership(db, workspaceId, actor, ['owner'])
+          || workspaceId === rowString(share, 'target_workspace_id')
+            && rowString(share, 'status') === 'offered'
+            && actorHasMembership(db, workspaceId, actor, ['owner', 'admin'])
+        )) throw new AuthorizationError();
+        db.prepare("UPDATE shares SET status = 'denied' WHERE id = ?").run(shareId);
+        insertAudit(db, { workspaceId, actor, action: 'share.deny', entityId: shareId, createdAt });
+      });
+    },
+    revokeShare(workspaceId, shareId, actor) {
+      const createdAt = timestamp();
+      transaction(() => {
+        const share = db.prepare(`
+          SELECT source_workspace_id, target_workspace_id FROM shares
+          WHERE id = ? AND status IN ('offered', 'accepted')
+        `).get(shareId);
+        if (!share || !(
+          workspaceId === rowString(share, 'source_workspace_id')
+            && actorHasMembership(db, workspaceId, actor, ['owner'])
+          || workspaceId === rowString(share, 'target_workspace_id')
+            && actorHasMembership(db, workspaceId, actor, ['owner', 'admin'])
+        )) throw new AuthorizationError();
+        db.prepare("UPDATE shares SET status = 'revoked' WHERE id = ?").run(shareId);
+        insertAudit(db, { workspaceId, actor, action: 'share.revoke', entityId: shareId, createdAt });
+        insertChange(db, { workspaceId: rowString(share, 'target_workspace_id'),
+          documentId: null, revision: null, kind: 'access', createdAt });
+      });
+    },
+    listShares(workspaceId, actor) {
+      if (!actorHasMembership(db, workspaceId, actor, ['owner', 'admin'])) throw new AuthorizationError();
+      return db.prepare(`
+        SELECT id, source_workspace_id, target_workspace_id, document_id, status, allow_fork
+        FROM shares WHERE source_workspace_id = ? OR target_workspace_id = ? ORDER BY created_at, id
+      `).all(workspaceId, workspaceId).map((row): ShareSummary => {
+        const status = rowString(row, 'status');
+        if (status !== 'requested' && status !== 'offered' && status !== 'accepted'
+          && status !== 'denied' && status !== 'revoked') throw new Error('Stored share status is invalid.');
+        return {
+          id: rowString(row, 'id'), sourceWorkspaceId: rowString(row, 'source_workspace_id'),
+          targetWorkspaceId: rowString(row, 'target_workspace_id'), documentId: rowString(row, 'document_id'),
+          status, allowFork: rowNumber(row, 'allow_fork') === 1,
+        };
+      });
+    },
+    listReceivedDocuments(workspaceId, actor) {
+      if (!actorHasMembership(db, workspaceId, actor, ['owner', 'editor', 'member'])) {
+        throw new AuthorizationError();
+      }
+      return db.prepare(`
+        SELECT DISTINCT d.id, d.workspace_id, r.revision, r.content_json,
+          d.created_at, r.created_at AS updated_at
+        FROM shares s
+        JOIN documents d ON d.id = s.document_id AND d.workspace_id = s.source_workspace_id
+        JOIN document_revisions r ON r.document_id = d.id AND r.revision = d.published_revision
+        WHERE s.target_workspace_id = ? AND s.status = 'accepted' AND d.deleted_at IS NULL
+        ORDER BY d.id
+      `).all(workspaceId).map(documentRecord);
+    },
+    forkReceivedDocument(workspaceId, shareId, actor, documentId) {
+      const createdAt = timestamp();
+      return transaction(() => {
+        if (!actorHasMembership(db, workspaceId, actor, ['owner', 'editor'])) throw new AuthorizationError();
+        const source = db.prepare(`
+          SELECT r.content_json FROM shares s
+          JOIN documents d ON d.id = s.document_id AND d.workspace_id = s.source_workspace_id
+          JOIN document_revisions r ON r.document_id = d.id AND r.revision = d.published_revision
+          WHERE s.id = ? AND s.target_workspace_id = ? AND s.status = 'accepted'
+            AND s.allow_fork = 1 AND d.deleted_at IS NULL
+        `).get(shareId, workspaceId);
+        if (!source) throw new AuthorizationError();
+        const contentJson = rowString(source, 'content_json');
+        const result = db.prepare(`
+          INSERT INTO documents
+            (id, workspace_id, revision, content_json, created_by_issuer, created_by_subject, created_at, updated_at)
+          VALUES (?, ?, 1, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO NOTHING
+        `).run(documentId, workspaceId, contentJson, actor.issuer, actor.subject, createdAt, createdAt);
+        if (result.changes !== 1) throw new RevisionConflictError();
+        db.prepare(`
+          INSERT INTO document_revisions
+            (document_id, revision, content_json, created_by_issuer, created_by_subject, created_at)
+          VALUES (?, 1, ?, ?, ?, ?)
+        `).run(documentId, contentJson, actor.issuer, actor.subject, createdAt);
+        insertAudit(db, { workspaceId, actor, action: 'share.fork', entityId: documentId, createdAt });
+        insertChange(db, { workspaceId, documentId, revision: 1, kind: 'document', createdAt });
+        const copy = getDocument(workspaceId, documentId);
+        if (!copy) throw new Error('Fork did not persist.');
+        return copy;
+      });
+    },
     setMembership(input: SetWorkspaceMembership) {
       const createdAt = timestamp();
       let updated: WorkspaceMembership | null = null;

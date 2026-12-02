@@ -74,6 +74,30 @@ export interface WorkspaceRecord {
   updatedAt: string;
 }
 
+export interface DirectoryEntry {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface CreateShare {
+  id: string;
+  sourceWorkspaceId: string;
+  targetWorkspaceId: string;
+  documentId: string;
+  actor: IdentityKey;
+  allowFork: boolean;
+}
+
+export interface ShareSummary {
+  id: string;
+  sourceWorkspaceId: string;
+  targetWorkspaceId: string;
+  documentId: string;
+  status: 'requested' | 'offered' | 'accepted' | 'denied' | 'revoked';
+  allowFork: boolean;
+}
+
 export interface CreateWorkspace {
   id: string;
   name: string;
@@ -166,6 +190,17 @@ export interface WorkspaceStorage {
   createWorkspace(input: CreateWorkspace): WorkspaceRecord;
   getWorkspace(id: string): WorkspaceRecord | null;
   getMembership(workspaceId: string, identity: IdentityKey): WorkspaceMembership | null;
+  setDirectoryListed(workspaceId: string, actor: IdentityKey, listed: boolean): void;
+  listDirectory(workspaceId: string, actor: IdentityKey): DirectoryEntry[];
+  offerShare(input: CreateShare): void;
+  requestShare(input: Omit<CreateShare, 'allowFork'>): void;
+  approveShare(workspaceId: string, shareId: string, actor: IdentityKey, allowFork: boolean): void;
+  acceptShare(workspaceId: string, shareId: string, actor: IdentityKey): void;
+  denyShare(workspaceId: string, shareId: string, actor: IdentityKey): void;
+  revokeShare(workspaceId: string, shareId: string, actor: IdentityKey): void;
+  listShares(workspaceId: string, actor: IdentityKey): ShareSummary[];
+  listReceivedDocuments(workspaceId: string, actor: IdentityKey): DocumentRecord[];
+  forkReceivedDocument(workspaceId: string, shareId: string, actor: IdentityKey, documentId: string): DocumentRecord;
   setMembership(input: SetWorkspaceMembership): WorkspaceMembership | null;
   createInvitation(input: CreateInvitation): InvitationRecord;
   getInvitation(id: string): InvitationRecord | null;

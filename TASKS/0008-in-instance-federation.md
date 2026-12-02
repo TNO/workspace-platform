@@ -1,11 +1,11 @@
 # 0008 In-instance federation
 
-Status: open
+Status: done
 Priority: medium
 Subsystem: federation
 Depends on: 0005, 0007
-Owner: unassigned
-Agent: unassigned
+Owner: Copilot
+Agent: Copilot
 
 ## Context
 Allow explicit discovery and sharing between workspaces within a single independently operated instance.
@@ -22,3 +22,5 @@ Allow explicit discovery and sharing between workspaces within a single independ
 
 ## Agent Notes
 - Unblocked after 0007 was narrowed to the completed generic publication boundary. Federation remains limited to one instance; consumer-specific taxonomy validation is not part of this task.
+- 2026-12-02: Resumed implementation of the generic in-instance federation workflow. No external Cloudflare resources or identities are required.
+- 2026-12-02: Implemented directory participation, share decisions, received-document reads and permitted independent forks in `packages/storage-sqlite/src/index.ts`, `packages/storage-contract/src/index.ts`, and `apps/api/src/workspaces.ts`; exercised the API and storage seams in `tests/federation.test.ts`. Received documents are separate from owned-document sync and must be refetched to observe source changes.
