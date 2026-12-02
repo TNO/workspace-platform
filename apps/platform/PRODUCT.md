@@ -11,6 +11,7 @@ web
 Workspace members and managers test managed authentication, workspace creation,
 role discovery, JSON document import, and explicit editing permissions without
 requiring PAX or another consumer GUI.
+Administrators browse users/workspaces and manage workspace membership roles.
 
 ## Capabilities and Constraints
 
@@ -24,8 +25,12 @@ remain read-only. The offline demo remains unchanged.
 
 This functional test surface uses mithril-materialized controls and a restrained
 layout. Light, dark, and system themes are available, and the theme preference
-persists locally. Technical account identifiers are available in collapsed
-Account details rather than the normal signed-in message.
+persists locally. A top-right avatar account menu provides account details,
+workspace roles, theme preferences and authorized administration navigation.
+The `/admin/` area uses searchable paginated tables and a workspace-member
+management view. Platform administrators have instance-wide metadata scope;
+workspace administrators have only their managed-workspace scope.
 Platform and generic consumer views share the authentication implementation.
-Platform-administrator gating and consumer-specific import adapters remain
-separate backlog requirements.
+Platform-administrator assignment is explicit server-side configuration, with
+optional administrator-only workspace creation. Consumer-specific item counts
+and import adapters remain separate from opaque document handling.

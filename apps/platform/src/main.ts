@@ -1,7 +1,8 @@
 import m from 'mithril';
-import { Button, FlatButton, SubmitButton, TextInput, TextArea, Select, FileUpload, ThemeManager, ThemeSwitcher } from 'mithril-materialized';
+import { Avatar, Button, FlatButton, SubmitButton, TextInput, TextArea, Select, FileUpload, ThemeManager, ThemeSwitcher } from 'mithril-materialized';
 import { createOidcClient, type OidcClient } from '@workspace-platform/oidc-client';
-import type { DocumentRecord, ManagedWorkspace, WorkspaceDocument } from '@workspace-platform/storage-contract';
+import type { DocumentRecord, ManagedWorkspace, WorkspaceDocument, UserRecord } from '@workspace-platform/storage-contract';
+import { Administration, formatDate } from './administration';
 import 'mithril-materialized/index.css';
 import '@fontsource/material-icons';
 import './styles.css';
@@ -14,6 +15,10 @@ interface Session {
   issuer: string;
   subject: string;
   workspaces: ManagedWorkspace[];
+  profile: UserRecord;
+  platformAdministrator: boolean;
+  canAdminister: boolean;
+  canCreateWorkspace: boolean;
 }
 interface PublicConfig {
   configured: boolean;
@@ -49,6 +54,9 @@ let grantSubject = '';
 let grantPermission = 'edit';
 let presenceCount = 0;
 let consumer = window.location.pathname.startsWith('/app');
+let administration = window.location.pathname.startsWith('/admin');
+let accountView = window.location.pathname.startsWith('/account');
+let profileName = '';
 
 class ApiError extends Error {
   constructor(readonly status: number, readonly code: string) {
@@ -71,7 +79,7 @@ async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> 
   return response.status === 204 ? undefined as T : await response.json() as T;
 }
 
-async function run(action: () => Promise<void>): Promise<void> {
+async function run(action: () => Promise<unknown>): Promise<void> {
   busy = true;
   error = '';
   message = '';
@@ -135,13 +143,15 @@ async function loadWorkspace(next: ManagedWorkspace, preserveEdits = false): Pro
   stale = false;
 }
 
-async function refreshRoles(): Promise<void> {
+async function refreshRoles(): Promise<Session> {
   session = await api<Session>('/me');
+  profileName = session.profile.displayName;
   if (workspace) {
     const current = session.workspaces.find(({ id }) => id === workspace?.id);
     if (current) workspace = current;
     else markStale();
   }
+  return session;
 }
 
 async function refreshWorkspace(): Promise<void> {
@@ -260,21 +270,103 @@ function title(document: DocumentRecord): string {
   return document.id;
 }
 
+function returnDestination(value: string): string {
+  const destination = new URL(value, window.location.origin);
+  if (destination.origin !== window.location.origin
+    || !['/', '/app/', '/admin/', '/account/'].includes(destination.pathname)) {
+    throw new Error('The sign-in return address is invalid. Open the platform and sign in again.');
+  }
+  return `${destination.pathname}${destination.search}`;
+}
+
+async function startLogin(): Promise<void> {
+  sessionStorage.setItem('platform:return', returnDestination(`${location.pathname}${location.search}`));
+  if (!client) throw new Error('Authentication configuration is incomplete. Restart the API with valid Auth0 settings.');
+  await client.startLogin();
+}
+
+function endSession(): void {
+  if (!mayLeave()) return;
+  client?.clear(); session = undefined; workspace = undefined;
+  selected = undefined; documents = []; text = savedText = '';
+}
+
+function accountMenu() {
+  return m('details.account-menu', {
+    onkeydown: (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && event.currentTarget instanceof HTMLDetailsElement) {
+        event.currentTarget.open = false;
+        event.currentTarget.querySelector('summary')?.focus();
+      }
+    },
+  }, [
+    m('summary', { 'aria-label': 'Account menu', title: 'Account menu' },
+      m(Avatar, { name: session?.profile.displayName || undefined, iconName: 'person', alt: '', size: 'medium' })),
+    m('.account-popover', [
+      m('h2', 'Your account'),
+      session ? [
+        m('p.account-name', session.profile.displayName || session.profile.verifiedEmail || 'Signed in'),
+        session.platformAdministrator ? m('p', 'Platform administrator') : null,
+        m(FlatButton, { href: '/account/', label: 'Account details', onclick: () => mayLeave() }),
+        m(FlatButton, { label: 'Refresh account and roles', disabled: busy, onclick: () => void run(refreshRoles) }),
+        session.canAdminister ? m(FlatButton, { href: '/admin/', label: 'Administration', onclick: () => mayLeave() }) : null,
+        m('h3', 'Your workspaces'),
+        session.workspaces.length ? m('ul.account-workspaces', session.workspaces.map(item => m('li', { key: item.id }, [
+          m('a', { href: `/app/?workspace=${encodeURIComponent(item.id)}`, onclick: () => mayLeave() }, item.name),
+          m('small', item.role === 'owner' ? 'Owner / manager' : item.role),
+        ]))) : m('p', 'No assigned workspaces.'),
+      ] : m(Button, { label: 'Log in via Auth0', disabled: busy, onclick: () => void run(startLogin) }),
+      m(ThemeSwitcher, { showLabels: true, i18n: { auto: 'System', autoTitle: 'Follow your system theme' } }),
+      session ? m(FlatButton, { label: 'End local session', disabled: busy, onclick: endSession }) : null,
+    ]),
+  ]);
+}
+
+function accountPage() {
+  if (!session) return null;
+  return m('section.card.account-page', [
+    m('h2', 'Account details'),
+    m('dl', [
+      m('dt', 'Account ID'), m('dd', session.subject),
+      m('dt', 'Identity provider'), m('dd', session.issuer),
+      m('dt', 'Registered in this instance'), m('dd', formatDate(session.profile.registeredAt)),
+      m('dt', 'Last recorded account visit'), m('dd', formatDate(session.profile.lastSeenAt)),
+      m('dt', 'Platform role'), m('dd', session.platformAdministrator ? 'Platform administrator' : 'No platform administration role'),
+    ]),
+    m('p', 'The account ID and identity provider are used for membership and grants. They are not a display name. Registration dates belong to this instance, not Auth0.'),
+    m('form', { onsubmit: (event: Event) => {
+      event.preventDefault(); void run(async () => {
+        const profile = await api<UserRecord>('/me/profile', 'PUT', { displayName: profileName });
+        if (session) session.profile = profile;
+        message = 'Display name updated. Your identity and permissions are unchanged.';
+      });
+    } }, [
+      field('display-name', 'Display name (optional)', profileName, value => { profileName = value; }, false),
+      m(SubmitButton, { label: 'Save display name', disabled: busy }),
+    ]),
+    m('h3', 'Workspaces and roles'),
+    session.workspaces.length ? m('ul.workspace-list', session.workspaces.map(item => m('li', { key: item.id }, [
+      m('a', { href: `/app/?workspace=${encodeURIComponent(item.id)}`, onclick: () => mayLeave() }, item.name),
+      m('span', ` / ${item.role === 'owner' ? 'Owner / manager' : item.role}`),
+    ]))) : m('p', 'No workspace memberships yet. Ask a workspace manager to add this account.'),
+  ]);
+}
+
 const App: m.Component = {
   view: () => m('main.container.platform-container', [
     m('header', [
-      m('h1', consumer ? 'Workspace app' : 'Workspace Platform'),
-      m('p', consumer ? 'A generic managed document app. PAX and Spark keep their own GUIs and document formats.'
+      m('.platform-heading', [
+        m('h1', consumer ? 'Workspace app' : 'Workspace Platform'),
+        accountMenu(),
+      ]),
+      m('p', administration ? 'Manage accounts, workspaces, and membership roles in this instance.'
+        : accountView ? 'Your account details, workspace memberships, and roles.'
+        : consumer ? 'A generic managed document app. PAX and Spark keep their own GUIs and document formats.'
         : 'Create a workspace, import JSON, and manage explicit access.'),
-      m(ThemeSwitcher, { showLabels: true, i18n: { auto: 'System', autoTitle: 'Follow your system theme' } }),
       m('nav.actions', { 'aria-label': 'Applications' }, [
         m(FlatButton, { href: '/', label: 'Platform', onclick: () => mayLeave() }),
         m(FlatButton, { href: '/app/', label: 'Open generic app', onclick: () => mayLeave() }),
-        session ? m(FlatButton, { label: 'End local session', disabled: busy, onclick: () => {
-          if (!mayLeave()) return;
-          client?.clear(); session = undefined; workspace = undefined;
-          selected = undefined; documents = []; text = savedText = '';
-        } }) : null,
+        session?.canAdminister ? m(FlatButton, { href: '/admin/', label: 'Administration', onclick: () => mayLeave() }) : null,
       ]),
     ]),
     m('p', { role: 'status', 'aria-live': 'polite' }, busy ? 'Working...' : message),
@@ -287,34 +379,32 @@ const App: m.Component = {
       ]) : !session ? m('section.card', [
         m('h2', 'Sign in to your instance'),
         m('p', 'Auth0 handles authentication. Workspace roles come from this instance, not from browser claims.'),
-        m(Button, { label: 'Log in via Auth0', disabled: busy, onclick: () => void run(async () => {
-          sessionStorage.setItem('platform:return', consumer ? '/app/' : '/');
-          if (!client) throw new Error('Authentication configuration is incomplete. Restart the API with valid Auth0 settings.');
-          await client.startLogin();
-        }) }),
-      ]) : [
+        m(Button, { label: 'Log in via Auth0', disabled: busy, onclick: () => void run(startLogin) }),
+      ]) : administration ? session.canAdminister ? m(Administration, {
+        api, run, refreshRoles, notify: (value: string) => { message = value; }, busy,
+        actor: session, platformAdministrator: session.platformAdministrator, canCreateWorkspace: session.canCreateWorkspace,
+      }) : m('section.card', [
+        m('h2', 'Administration access required'),
+        m('p', 'Only platform administrators and workspace owners/admins can use this area. Ask a manager to assign the appropriate role.'),
+        m(FlatButton, { href: '/account/', label: 'View my account and roles' }),
+      ]) : accountView ? accountPage() : [
         m('section.card', [
           m('h2', 'Your workspace roles'),
           m('p', 'You are signed in. Roles are scoped per workspace.'),
-          m('details.account-details', [
-            m('summary', 'Account details'),
-            m('p', 'This technical account ID is used for membership and document grants. Share it with a workspace manager when needed; it is not your display name.'),
-            m('dl', [
-              m('dt', 'Account ID'), m('dd', session.subject),
-              m('dt', 'Identity provider'), m('dd', session.issuer),
-            ]),
-          ]),
           m(Button, { label: 'Refresh roles', disabled: busy, onclick: () => void run(refreshRoles) }),
           session.workspaces.length ? m('ul.workspace-list', session.workspaces.map((item) =>
             m('li', { key: item.id }, [
               m(Button, { label: item.name, disabled: busy, 'aria-pressed': workspace?.id === item.id ? 'true' : 'false',
                 onclick: () => { if (mayLeave()) void run(() => loadWorkspace(item)); } }),
               m('span', ` ${item.role === 'owner' ? 'Owner / manager' : item.role}`),
-            ]))) : m('p', 'No assigned workspaces yet. Create one below or ask a manager to add you.'),
+            ]))) : m('p', session.canCreateWorkspace ? 'No assigned workspaces yet. Create one below or ask a manager to add you.'
+              : 'No assigned workspaces yet. Ask a manager to add you.'),
         ]),
-        !consumer ? m('section.card', [
+        !consumer && session.canCreateWorkspace ? m('section.card', [
           m('h2', 'Create a workspace'),
-          m('p', 'Local test profile: any authenticated user can create a workspace and becomes its owner. Platform-admin gating is not enabled yet.'),
+          m('p', session.platformAdministrator
+            ? 'You become the owner/manager when creating here. Use Administration to assign a different initial manager.'
+            : 'This instance permits authenticated users to create a workspace and become its owner/manager.'),
           m('form', { onsubmit: (event: Event) => { event.preventDefault(); if (mayLeave()) void run(createWorkspace); } }, [
             field('workspace-name', 'Workspace name', workspaceName, (value) => { workspaceName = value; }),
             field('workspace-description', 'Description (optional)', workspaceDescription, (value) => { workspaceDescription = value; }, false),
@@ -433,11 +523,23 @@ void run(async () => {
   }, { storage: sessionStorage, navigate: (url) => { window.location.href = url; } });
   if (window.location.pathname === '/callback') {
     await client.completeAuthorization(window.location.href);
-    const destination = sessionStorage.getItem('platform:return') === '/app/' ? '/app/' : '/';
+    const destination = returnDestination(sessionStorage.getItem('platform:return') ?? '/');
     sessionStorage.removeItem('platform:return');
     history.replaceState(null, '', destination);
-    consumer = destination === '/app/';
+    consumer = window.location.pathname.startsWith('/app');
+    administration = window.location.pathname.startsWith('/admin');
+    accountView = window.location.pathname.startsWith('/account');
     await refreshRoles();
+    const workspaceId = new URLSearchParams(window.location.search).get('workspace');
+    if (workspaceId && !administration && !accountView) {
+      const next = session?.workspaces.find(item => item.id === workspaceId);
+      if (!next) throw new Error('You are not assigned to this workspace. Ask its manager for access.');
+      await loadWorkspace(next);
+    }
   }
 });
 window.setInterval(() => { void checkAccess(); void updatePresence(); }, 20_000);
+window.addEventListener('click', event => {
+  const menu = document.querySelector('details.account-menu');
+  if (menu instanceof HTMLDetailsElement && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+});

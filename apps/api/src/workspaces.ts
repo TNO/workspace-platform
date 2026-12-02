@@ -9,6 +9,7 @@ import {
   MutationReplayError,
   RevisionConflictError,
   type IdentityKey,
+  type AdministrationQuery,
   type WorkspaceStorage,
 } from '@workspace-platform/storage-contract';
 import { requireAccessToken, type AuthenticatedEnvironment } from './auth.js';
@@ -23,6 +24,8 @@ export interface WorkspaceApiOptions {
   verifier: AccessTokenVerifier;
   cursorSecret: string;
   now?: () => string;
+  platformAdministrators?: IdentityKey[];
+  workspaceCreation?: 'authenticated' | 'platform-admin';
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -60,16 +63,50 @@ export function createWorkspaceApi({
   verifier,
   cursorSecret,
   now = () => new Date().toISOString(),
+  platformAdministrators = [],
+  workspaceCreation = 'authenticated',
 }: WorkspaceApiOptions) {
   const app = new Hono<AuthenticatedEnvironment>();
   const authenticate = requireAccessToken(verifier);
   const changeFeed = createChangeFeed(storage, cursorSecret);
+  const isPlatformAdministrator = (actor: IdentityKey) => platformAdministrators.some(
+    admin => admin.issuer === actor.issuer && admin.subject === actor.subject);
+  const canAdminister = (actor: IdentityKey) => isPlatformAdministrator(actor)
+    || storage.listWorkspaces(actor).some(workspace => workspace.role === 'owner' || workspace.role === 'admin');
+  const scope = (context: Context<AuthenticatedEnvironment>) => ({
+    actor: context.get('principal'), platformAdministrator: isPlatformAdministrator(context.get('principal')),
+  });
+  function administrationQuery(context: Context<AuthenticatedEnvironment>): AdministrationQuery | null {
+    const limit = Number(context.req.query('limit') ?? 50);
+    const offset = Number(context.req.query('offset') ?? 0);
+    const search = context.req.query('search') ?? '';
+    const memberIssuer = context.req.query('memberIssuer');
+    const memberSubject = context.req.query('memberSubject');
+    const workspaceId = context.req.query('workspaceId');
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isInteger(offset)
+      || offset < 0 || offset > 1_000_000 || search.length > 200
+      || (memberIssuer !== undefined && memberIssuer.length > 2048) || (memberSubject !== undefined && memberSubject.length > 2048)
+      || (workspaceId !== undefined && (!workspaceId || workspaceId.length > 256))
+      || ((memberIssuer !== undefined || memberSubject !== undefined) && (!memberIssuer || !memberSubject))) return null;
+    return { limit, offset, search,
+      ...(memberIssuer && memberSubject ? { member: { issuer: memberIssuer, subject: memberSubject } } : {}),
+      ...(workspaceId ? { workspaceId } : {}) };
+  }
 
   app.get('/api/v1/health', (context) => context.json({ status: 'ok' }));
   app.use('/api/v1/workspaces', authenticate);
   app.use('/api/v1/workspaces/*', authenticate);
   app.use('/api/v1/invitations/*', authenticate);
   app.use('/api/v1/me', authenticate);
+  app.use('/api/v1/me/*', authenticate);
+  app.use('/api/v1/admin/*', authenticate);
+  app.use('/api/v1/admin/*', async (context, next) => {
+    if (!canAdminister(context.get('principal'))) return jsonResponseError(context, 'forbidden', 403);
+    await next();
+  });
+  for (const path of ['/api/v1/me/profile', '/api/v1/admin/workspaces/:workspaceId/members']) {
+    app.use(path, bodyLimit({ maxSize: 4096, onError: context => context.json({ error: { code: 'payload_too_large' } }, 413) }));
+  }
   app.use('/api/v1/workspaces/:workspaceId/collections', bodyLimit({
     maxSize: 2_000_000,
     onError: (context) => context.json({ error: { code: 'payload_too_large' } }, 413),
@@ -77,7 +114,48 @@ export function createWorkspaceApi({
 
   app.get('/api/v1/me', (context) => {
     const actor = context.get('principal');
-    return context.json({ issuer: actor.issuer, subject: actor.subject, workspaces: storage.listWorkspaces(actor) });
+    return context.json({ issuer: actor.issuer, subject: actor.subject,
+      profile: storage.registerUser(actor, now(), actor.verifiedEmail),
+      workspaces: storage.listWorkspaces(actor),
+      platformAdministrator: isPlatformAdministrator(actor), canAdminister: canAdminister(actor),
+      canCreateWorkspace: workspaceCreation === 'authenticated' || isPlatformAdministrator(actor) });
+  });
+  app.put('/api/v1/me/profile', async (context) => {
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!isRecord(body) || typeof body.displayName !== 'string' || body.displayName.trim().length > 120) {
+      return jsonResponseError(context, 'invalid_request', 400);
+    }
+    return context.json(storage.updateDisplayName(context.get('principal'), body.displayName.trim(), now()));
+  });
+  app.get('/api/v1/admin/workspaces', (context) => {
+    const query = administrationQuery(context);
+    if (!query) return jsonResponseError(context, 'invalid_request', 400);
+    return context.json(storage.listAdministrativeWorkspaces(scope(context), query));
+  });
+  app.get('/api/v1/admin/users', (context) => {
+    const query = administrationQuery(context);
+    if (!query) return jsonResponseError(context, 'invalid_request', 400);
+    return context.json(storage.listAdministrativeUsers(scope(context), query));
+  });
+  app.get('/api/v1/admin/workspaces/:workspaceId/members', (context) => {
+    const query = administrationQuery(context);
+    if (!query) return jsonResponseError(context, 'invalid_request', 400);
+    return context.json(storage.listAdministrativeMembers(context.req.param('workspaceId'), scope(context), query));
+  });
+  app.put('/api/v1/admin/workspaces/:workspaceId/members', async (context) => {
+    const body: unknown = await context.req.json().catch(() => null);
+    const member = identity(body);
+    const role = isRecord(body) && (body.role === null || body.role === 'admin' || body.role === 'editor' || body.role === 'member')
+      ? body.role : undefined;
+    if (!member || role === undefined) {
+      return jsonResponseError(context, 'invalid_request', 400);
+    }
+    if (!storage.getUser(member)) return jsonResponseError(context, 'invalid_member', 400);
+    return context.json(storage.setMembership({
+      workspaceId: context.req.param('workspaceId'), actor: context.get('principal'), member,
+      role,
+      platformAdministrator: isPlatformAdministrator(context.get('principal')),
+    }));
   });
 
   function rateLimit(
@@ -129,11 +207,18 @@ export function createWorkspaceApi({
       return jsonResponseError(context, 'invalid_request', 400);
     }
     const actor = context.get('principal');
+    const platformAdministrator = isPlatformAdministrator(actor);
+    if (workspaceCreation === 'platform-admin' && !platformAdministrator) return jsonResponseError(context, 'forbidden', 403);
+    const owner = body.owner === undefined ? actor : identity(body.owner);
+    if (!owner || (body.owner !== undefined && (!platformAdministrator || !storage.getUser(owner)))) {
+      return jsonResponseError(context, 'forbidden', 403);
+    }
     const workspace = storage.createWorkspace({
       id: randomUUID(),
       name: body.name.trim(),
       description: typeof body.description === 'string' ? body.description : '',
-      owner: { issuer: actor.issuer, subject: actor.subject },
+      owner: { issuer: owner.issuer, subject: owner.subject },
+      actor,
       content: isJsonValue(body.content) ? body.content : {},
       createdAt: now(),
     });

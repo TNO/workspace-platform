@@ -23,6 +23,53 @@ export interface SetWorkspaceMembership {
   actor: IdentityKey;
   member: IdentityKey;
   role: WorkspaceRole | null;
+  /** Trusted runtime capability, never supplied by a client request. */
+  platformAdministrator?: boolean;
+}
+
+export interface UserRecord extends IdentityKey {
+  displayName: string;
+  verifiedEmail: string | null;
+  addedAt: string;
+  registeredAt: string | null;
+  lastSeenAt: string | null;
+}
+
+export interface AdministrationScope {
+  actor: IdentityKey;
+  platformAdministrator: boolean;
+}
+
+export interface AdministrationQuery {
+  limit: number;
+  offset: number;
+  search: string;
+  member?: IdentityKey;
+  workspaceId?: string;
+}
+
+export interface AdministrationPage<T> {
+  items: T[];
+  total: number;
+}
+
+export interface AdministrativeWorkspace {
+  id: string;
+  name: string;
+  description: string;
+  owner: IdentityKey;
+  createdAt: string;
+  memberCount: number;
+}
+
+export interface AdministrativeUser extends UserRecord {
+  workspaceCount: number;
+}
+
+export interface AdministrativeMember extends UserRecord {
+  role: WorkspaceRole;
+  active: boolean;
+  membershipRecordedAt: string;
 }
 
 export interface CreateInvitation {
@@ -114,6 +161,7 @@ export interface CreateWorkspace {
   name: string;
   description?: string;
   owner: IdentityKey;
+  actor?: IdentityKey;
   content?: JsonValue;
   createdAt?: string;
 }
@@ -202,6 +250,13 @@ export interface AuditEntry {
 export interface WorkspaceStorage {
   migrate(targetVersion?: number): void;
   schemaVersion(): number;
+  registerUser(actor: IdentityKey, seenAt: string, verifiedEmail?: string): UserRecord;
+  getUser(actor: IdentityKey): UserRecord | null;
+  updateDisplayName(actor: IdentityKey, displayName: string, updatedAt: string): UserRecord;
+  recordAdministrationConfiguration(administrators: IdentityKey[], workspaceCreation: 'authenticated' | 'platform-admin', recordedAt: string): void;
+  listAdministrativeWorkspaces(scope: AdministrationScope, query: AdministrationQuery): AdministrationPage<AdministrativeWorkspace>;
+  listAdministrativeUsers(scope: AdministrationScope, query: AdministrationQuery): AdministrationPage<AdministrativeUser>;
+  listAdministrativeMembers(workspaceId: string, scope: AdministrationScope, query: AdministrationQuery): AdministrationPage<AdministrativeMember>;
   createWorkspace(input: CreateWorkspace): WorkspaceRecord;
   getWorkspace(id: string): WorkspaceRecord | null;
   getMembership(workspaceId: string, identity: IdentityKey): WorkspaceMembership | null;

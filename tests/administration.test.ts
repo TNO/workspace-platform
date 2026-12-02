@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { createWorkspaceApi } from '../apps/api/src/workspaces.js';
+import { createSqliteStorage } from '../packages/storage-sqlite/src/index.js';
+
+test('administration lists are scoped and do not confer private document access', async () => {
+  const issuer = 'https://tenant.example.test/';
+  const identities = {
+    platform: { issuer, subject: 'platform' },
+    owner: { issuer, subject: 'owner' },
+    member: { issuer, subject: 'member' },
+    other: { issuer, subject: 'other' },
+    impostor: { issuer: 'https://other.example.test/', subject: 'platform' },
+  };
+  const storage = createSqliteStorage(new DatabaseSync(':memory:'));
+  storage.migrate();
+  let time = '2026-12-02T12:00:00.000Z';
+  const api = createWorkspaceApi({
+    storage, cursorSecret: 'test-secret-with-more-than-thirty-two-bytes',
+    platformAdministrators: [identities.platform],
+    now: () => time,
+    verifier: { async verify(token) { return identities[token as keyof typeof identities]; } },
+  });
+  const request = (path: string, actor = 'owner', method = 'GET', body?: unknown) => api.request(`/api/v1${path}`, {
+    method, headers: { authorization: `Bearer ${actor}`, 'content-type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const workspace = storage.createWorkspace({ id: 'managed', name: 'Managed', owner: identities.owner });
+  storage.createWorkspace({ id: 'unrelated', name: 'Unrelated', owner: identities.other });
+  storage.setMembership({ workspaceId: workspace.id, actor: identities.owner, member: identities.member, role: 'member' });
+  storage.setMembership({ workspaceId: 'unrelated', actor: identities.other, member: identities.member, role: 'editor' });
+  storage.saveDocument({
+    workspaceId: workspace.id, documentId: 'private', actor: identities.owner,
+    expectedRevision: null, mutationId: 'first', content: { confidential: 'not administration metadata' },
+  });
+  assert.equal((await api.request('/api/v1/admin/users')).status, 401);
+  assert.equal((await request('/admin/users', 'member')).status, 403);
+  assert.equal((await request('/admin/users', 'impostor')).status, 403);
+  const ownerUsers = await (await request('/admin/users')).json() as { items: Array<{ subject: string; workspaceCount: number }> };
+  assert.deepEqual(ownerUsers.items.map(user => user.subject).sort(), ['member', 'owner']);
+  assert.equal(ownerUsers.items.find(user => user.subject === 'member')?.workspaceCount, 1);
+  const memberWorkspaces = await (await request('/admin/workspaces?memberIssuer=https%3A%2F%2Ftenant.example.test%2F&memberSubject=member')).json() as { total: number };
+  assert.equal(memberWorkspaces.total, 1);
+  const ownerWorkspaces = await (await request('/admin/workspaces')).json() as { items: Array<{ id: string }> };
+  assert.deepEqual(ownerWorkspaces.items.map(item => item.id), ['managed']);
+  assert.equal((await request('/admin/workspaces/unrelated/members')).status, 403);
+  const allWorkspaces = await (await request('/admin/workspaces', 'platform')).json() as { items: unknown[]; total: number };
+  assert.equal(allWorkspaces.total, 2);
+  assert.equal(JSON.stringify(allWorkspaces).includes('confidential'), false);
+  const me = await (await request('/me', 'member')).json() as {
+    profile: { registeredAt: string }; canAdminister: boolean;
+  };
+  assert.equal(me.profile.registeredAt, time);
+  assert.equal(me.canAdminister, false);
+  time = '2026-12-03T12:00:00.000Z';
+  assert.equal((await (await request('/me', 'member')).json()).profile.registeredAt, me.profile.registeredAt);
+  assert.equal((await request('/me/profile', 'member', 'PUT', { displayName: 'x'.repeat(121) })).status, 400);
+  assert.equal((await request('/me/profile', 'member', 'PUT', { displayName: 'x'.repeat(5000) })).status, 413);
+  assert.equal((await request('/me/profile', 'member', 'PUT', { displayName: 'Member name' })).status, 200);
+  const originalMembers = await (await request('/admin/workspaces/managed/members')).json() as {
+    items: Array<{ subject: string; membershipRecordedAt: string }>;
+  };
+  assert.equal((await request('/admin/workspaces/managed/members', 'platform', 'PUT', {
+    issuer, subject: 'member', role: 'admin',
+  })).status, 200);
+  const members = await (await request('/admin/workspaces/managed/members')).json() as {
+    items: Array<{ subject: string; role: string; displayName: string; membershipRecordedAt: string }>;
+  };
+  assert.equal(members.items.find(user => user.subject === 'member')?.role, 'admin');
+  assert.equal(members.items.find(user => user.subject === 'member')?.displayName, 'Member name');
+  assert.equal(members.items.find(user => user.subject === 'member')?.membershipRecordedAt,
+    originalMembers.items.find(user => user.subject === 'member')?.membershipRecordedAt);
+  assert.equal((await request('/workspaces/managed/documents/private', 'platform')).status, 404);
+  assert.equal((await request('/workspaces/managed/documents/private', 'member')).status, 404);
+  assert.equal((await request('/admin/workspaces/managed/members', 'platform', 'PUT', {
+    issuer, subject: 'owner', role: null,
+  })).status, 403);
+  assert.ok(storage.listAudit(workspace.id).some(entry => entry.action === 'membership.set' && entry.actor.subject === 'platform'));
+  assert.equal((await request('/admin/users?limit=0')).status, 400);
+  const page = await (await request('/admin/workspaces?limit=1', 'platform')).json() as { items: unknown[]; total: number };
+  assert.equal(page.items.length, 1);
+  assert.equal(page.total, 2);
+  assert.equal((await request('/admin/workspaces/unrelated/members', 'owner', 'PUT', {
+    issuer, subject: 'member', role: 'admin', platformAdministrator: true,
+  })).status, 403);
+  storage.close();
+});
+
+test('an instance can restrict creation and assign a manager without granting platform content access', async () => {
+  const platform = { issuer: 'https://tenant.example.test/', subject: 'platform' };
+  const manager = { issuer: platform.issuer, subject: 'manager' };
+  const storage = createSqliteStorage(new DatabaseSync(':memory:'));
+  storage.migrate();
+  const api = createWorkspaceApi({
+    storage, cursorSecret: 'test-secret-with-more-than-thirty-two-bytes',
+    platformAdministrators: [platform], workspaceCreation: 'platform-admin',
+    verifier: { async verify(token) { return token === 'platform' ? platform : manager; } },
+  });
+  const request = (path: string, actor: string, method = 'GET', body?: unknown) => api.request(`/api/v1${path}`, {
+    method, headers: { authorization: `Bearer ${actor}`, 'content-type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  await request('/me', 'manager');
+  assert.equal((await request('/workspaces', 'manager', 'POST', { name: 'Denied' })).status, 403);
+  const response = await request('/workspaces', 'platform', 'POST', { name: 'Assigned', owner: manager });
+  assert.equal(response.status, 201);
+  const workspace = await response.json() as { id: string };
+  const me = await (await request('/me', 'manager')).json() as { workspaces: Array<{ role: string }> };
+  assert.equal(me.workspaces[0]?.role, 'owner');
+  assert.equal(storage.getMembership(workspace.id, platform), null);
+  assert.equal(storage.listAudit(workspace.id)[0]?.actor.subject, 'platform');
+  storage.close();
+});

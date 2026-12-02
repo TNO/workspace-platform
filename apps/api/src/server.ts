@@ -15,17 +15,30 @@ const audience = process.env.AUTH0_AUDIENCE;
 const configured = !!(domain && clientId && audience);
 if (domain && !/^[a-z0-9.-]+$/iu.test(domain)) throw new Error('AUTH0_DOMAIN must be a hostname without a scheme or path.');
 const issuer = domain ? `https://${domain}/` : undefined;
+const adminSubjects: unknown = JSON.parse(process.env.PLATFORM_ADMIN_SUBJECTS ?? '[]');
+function isAccountIdList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(subject => typeof subject === 'string' && subject.length > 0);
+}
+if (!isAccountIdList(adminSubjects)
+  || (adminSubjects.length > 0 && !issuer)) throw new Error('PLATFORM_ADMIN_SUBJECTS must be a JSON array of account IDs for the configured issuer.');
+const platformAdministrators = adminSubjects.map(subject => ({ issuer: issuer!, subject }));
+const workspaceCreation = process.env.WORKSPACE_CREATION_POLICY ?? 'authenticated';
+if (workspaceCreation !== 'authenticated' && workspaceCreation !== 'platform-admin') {
+  throw new Error('WORKSPACE_CREATION_POLICY must be authenticated or platform-admin.');
+}
+if (!platformAdministrators.length) console.warn('No platform administrators configured. Workspace managers can administer only their own workspaces.');
 const databasePath = resolve(process.env.DATABASE_PATH ?? '.local/workspaces.sqlite');
 mkdirSync(dirname(databasePath), { recursive: true });
 const storage = createSqliteStorage(new DatabaseSync(databasePath));
 storage.migrate();
+storage.recordAdministrationConfiguration(platformAdministrators, workspaceCreation, new Date().toISOString());
 const cursorSecret = process.env.CURSOR_SECRET ?? randomBytes(32).toString('base64url');
 if (!process.env.CURSOR_SECRET) console.warn('Using a temporary cursor secret; restarting invalidates sync cursors.');
 if (!configured) console.warn('Auth0 is not configured. Set AUTH0_DOMAIN, AUTH0_CLIENT_ID, and AUTH0_AUDIENCE in .env.');
 const verifier = configured && issuer && audience
   ? createAccessTokenVerifier({ issuer, audience, jwksUrl: `${issuer}.well-known/jwks.json` })
   : { async verify(): Promise<never> { throw new InvalidAccessTokenError(); } };
-const api = createWorkspaceApi({ storage, verifier, cursorSecret });
+const api = createWorkspaceApi({ storage, verifier, cursorSecret, platformAdministrators, workspaceCreation });
 api.get('/api/v1/config', (context) => context.json(configured
   ? { configured: true, issuer, clientId, audience }
   : { configured: false }));

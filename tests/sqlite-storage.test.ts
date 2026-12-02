@@ -17,7 +17,7 @@ test('upgrades a workspace database from the initial schema without losing data'
 
   storage.migrate();
 
-  assert.equal(storage.schemaVersion(), 6);
+  assert.equal(storage.schemaVersion(), 8);
   const workspace = storage.getWorkspace('workspace-1');
   assert.equal(workspace?.name, 'Research');
   assert.deepEqual(workspace?.owner, owner);

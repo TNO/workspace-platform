@@ -71,8 +71,9 @@ may see it too. See [Auth0's consent guidance](https://auth0.com/docs/get-starte
    Open **http://127.0.0.1:5176/**; do not substitute `localhost` without also
    changing the Auth0 callback/origins.
 3. Log in, create a workspace, and select it. Its creator is automatically the
-   owner/manager. This development profile still allows any authenticated user
-   to create a workspace; instance platform-admin gating is tracked in 0021.
+   owner/manager. The default development profile permits authenticated-user
+   workspace creation. `WORKSPACE_CREATION_POLICY=platform-admin` restricts it
+   to explicitly configured platform administrators.
 4. Optionally import JSON. An array imports one draft per entry, atomically;
    an object stays intact as one document. Imports are limited to 100 documents
    and the UI accepts files below 1 MB. Consumer-specific crime-script and Spark
@@ -87,9 +88,48 @@ SQLite data is persisted at `.local/workspaces.sqlite`. `.env` and `.local/` are
 ignored by Git. Without `CURSOR_SECRET`, the development server generates a new
 secret on every restart and warns that existing cursors will expire.
 
-The platform and generic app use mithril-materialized. The **Light / System /
-Dark** selector persists the preference in local browser storage; System follows
-the operating system's color scheme.
+The platform and generic app use mithril-materialized. The top-right avatar
+opens the account menu with account details, workspace roles, administration
+navigation where authorized, and the **Light / System / Dark** selector.
+Theme preferences persist locally; System follows the operating system.
+
+### Administration and account navigation
+
+Open **http://127.0.0.1:5176/admin/** directly, or use **Administration** from the
+platform, generic app, or account menu. The administration area provides searchable,
+paginated user and workspace lists, workspace membership roles/status, role
+assignment/removal, and workspace creation with initial-manager assignment.
+Workspace owners cannot be reassigned here, and existing last-admin safeguards
+remain enforced.
+
+Platform administrators see all users and workspaces known to this instance.
+Workspace owners/admins see only their managed workspaces and their users; even
+user workspace counts and filtering stay within that scope. Neither scope
+implicitly grants private document access. Instance users are not a copy of
+the Auth0 tenant's user directory.
+
+Configure platform administrators explicitly in ignored server-side `.env`:
+`PLATFORM_ADMIN_SUBJECTS=["your-auth0-account-id"]`. IDs are matched with the
+configured OIDC issuer; browser claims cannot assign this role. Restart the API
+after changing it. Configuration changes are recorded as deployment operations
+in `administration_configuration_audit`; membership changes retain their
+authenticated actor in the workspace audit. The first visitor is never promoted.
+With `WORKSPACE_CREATION_POLICY=platform-admin`, only these administrators can
+create workspaces. Without it, the localhost development behavior is preserved.
+
+Consumers such as PAX can link to `/admin/?workspace=<encoded-workspace-id>`
+on their instance's platform hostname. Sign-in returns to that workspace's
+administration view, and authorization is rechecked by the API. `/account/`
+shows the signed-in user's account details and workspace roles. No access token
+is passed in a navigation URL.
+
+Display names are editable instance profiles, not authorization identifiers.
+Verified email is shown only when supplied by the verified access-token principal.
+Registration records begin with the first authenticated `/me` visit observed by
+this platform version; older identity records do not imply an Auth0 registration
+date. Added dates and recorded registration dates are displayed separately.
+Individual crime-script/item ownership and contribution statistics are deferred
+for version 1; arbitrary collection JSON is not inspected or guessed.
 
 ### Initial ownership and editing
 
@@ -101,8 +141,9 @@ specific documents. An editor role alone does not permit editing someone else's
 draft. Members can read published documents; private draft reads require creator
 access or a grant. Administrators do not implicitly gain content access.
 
-In the platform, add a member using the account ID in their collapsed **Account details**;
-the current test UI supports identities from the same issuer. Then select a
+Use the administration membership picker for known accounts, or ask a new user
+to sign in and share the account ID from the avatar menu's **Account details**.
+The original test form also supports IDs from the same issuer. Then select a
 document and grant that member read or edit access. Creator reassignment is not
 implemented; grants delegate access without rewriting historical custody.
 Publication is an explicit manager action. Received documents remain read-only.

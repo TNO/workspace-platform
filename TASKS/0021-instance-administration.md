@@ -1,6 +1,6 @@
 # 0021 Instance administration
 
-Status: open
+Status: in progress
 Priority: high
 Subsystem: authorization
 Depends on: 0005
@@ -19,3 +19,4 @@ An independently operated application instance may restrict workspace creation a
 
 ## Agent Notes
 - 2026-12-02: User described PAX platform admins creating workspaces and assigning workspace admins, while users can hold different roles across workspaces. Existing workspace creation is currently enabled for any authenticated user; do not claim this capability is already implemented.
+- Implemented explicit server-side platform-admin allowlisting by issuer/subject, optional platform-admin-only workspace creation, initial-manager assignment, and scoped user/workspace/member metadata APIs. Platform administration does not confer content access or automatically join the administrator to a workspace. Bootstrap configuration changes are deployment-operation audit records; membership changes retain their authenticated actor. No first-user promotion is performed. The localhost creator profile is preserved unless the operator enables the restrictive policy. Deployment-specific bootstrap/operation approval and the broader administration workflows remain open.

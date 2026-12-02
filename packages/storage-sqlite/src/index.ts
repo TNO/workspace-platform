@@ -3,6 +3,10 @@ import { DatabaseSync, type SQLOutputValue } from 'node:sqlite';
 import type { JsonValue } from '@workspace-platform/contracts';
 import type {
   AuditEntry,
+  AdministrativeWorkspace,
+  AdministrativeUser,
+  AdministrativeMember,
+  UserRecord,
   AcceptInvitation,
   CreateInvitation,
   CreateShare,
@@ -35,7 +39,7 @@ import {
 
 export { AuthorizationError, InvitationRejectedError, MutationReplayError, RevisionConflictError };
 
-const LATEST_SCHEMA_VERSION = 6;
+const LATEST_SCHEMA_VERSION = 8;
 
 const migrations = [
   {
@@ -234,7 +238,53 @@ const migrations = [
       );
     `,
   },
+  {
+    version: 7,
+    sql: `
+      ALTER TABLE identities ADD COLUMN display_name TEXT NOT NULL DEFAULT '';
+      ALTER TABLE identities ADD COLUMN verified_email TEXT;
+      ALTER TABLE identities ADD COLUMN registered_at TEXT;
+      ALTER TABLE identities ADD COLUMN last_seen_at TEXT;
+      CREATE TABLE account_audit (
+        id TEXT PRIMARY KEY,
+        issuer TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        action TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (issuer, subject) REFERENCES identities(issuer, subject)
+      );
+    `,
+  },
+  {
+    version: 8,
+    sql: `
+      CREATE TABLE administration_configuration_audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT NOT NULL CHECK (source = 'deployment-configuration'),
+        administrators_json TEXT NOT NULL,
+        workspace_creation TEXT NOT NULL CHECK (workspace_creation IN ('authenticated', 'platform-admin')),
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
 ] as const;
+
+function userRecord(row: Record<string, SQLOutputValue>): UserRecord {
+  return {
+    issuer: rowString(row, 'issuer'), subject: rowString(row, 'subject'),
+    displayName: rowString(row, 'display_name'),
+    verifiedEmail: row.verified_email === null ? null : rowString(row, 'verified_email'),
+    addedAt: rowString(row, 'created_at'),
+    registeredAt: row.registered_at === null ? null : rowString(row, 'registered_at'),
+    lastSeenAt: row.last_seen_at === null ? null : rowString(row, 'last_seen_at'),
+  };
+}
+
+const administrativeWorkspaceCondition = `(? = 1 OR EXISTS (
+  SELECT 1 FROM memberships permitted WHERE permitted.workspace_id = w.id
+    AND permitted.issuer = ? AND permitted.subject = ? AND permitted.active = 1
+    AND permitted.role IN ('owner', 'admin')
+))`;
 
 function timestamp(value?: string): string {
   return value ?? new Date().toISOString();
@@ -492,6 +542,10 @@ export function createSqliteStorage(db: DatabaseSync): WorkspaceStorage {
     `).get(workspaceId, identity.issuer, identity.subject);
     return row ? membershipRecord(row) : null;
   };
+  const getUser = (actor: IdentityKey): UserRecord | null => {
+    const row = db.prepare('SELECT * FROM identities WHERE issuer = ? AND subject = ?').get(actor.issuer, actor.subject);
+    return row ? userRecord(row) : null;
+  };
 
   return {
     migrate(targetVersion = LATEST_SCHEMA_VERSION) {
@@ -528,11 +582,107 @@ export function createSqliteStorage(db: DatabaseSync): WorkspaceStorage {
       const row = db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get();
       return row?.version == null ? 0 : rowNumber(row, 'version');
     },
+    getUser,
+    recordAdministrationConfiguration(administrators, workspaceCreation, recordedAt) {
+      transaction(() => {
+        const configuration = JSON.stringify(administrators);
+        const previous = db.prepare('SELECT administrators_json, workspace_creation FROM administration_configuration_audit ORDER BY id DESC LIMIT 1').get();
+        if (previous?.administrators_json === configuration && previous.workspace_creation === workspaceCreation) return;
+        db.prepare(`INSERT INTO administration_configuration_audit
+          (source, administrators_json, workspace_creation, created_at) VALUES ('deployment-configuration', ?, ?, ?)`)
+          .run(configuration, workspaceCreation, recordedAt);
+      });
+    },
+    registerUser(actor, seenAt, verifiedEmail) {
+      return transaction(() => {
+        insertIdentity(db, actor, seenAt);
+        const user = getUser(actor)!;
+        db.prepare(`UPDATE identities SET registered_at = COALESCE(registered_at, ?),
+          last_seen_at = ?, verified_email = COALESCE(?, verified_email) WHERE issuer = ? AND subject = ?`)
+          .run(seenAt, seenAt, verifiedEmail ?? null, actor.issuer, actor.subject);
+        if (!user.registeredAt) {
+          db.prepare('INSERT INTO account_audit (id, issuer, subject, action, created_at) VALUES (?, ?, ?, ?, ?)')
+            .run(randomUUID(), actor.issuer, actor.subject, 'account.register', seenAt);
+        }
+        return getUser(actor)!;
+      });
+    },
+    updateDisplayName(actor, displayName, updatedAt) {
+      return transaction(() => {
+        if (!getUser(actor)?.registeredAt) throw new AuthorizationError();
+        db.prepare('UPDATE identities SET display_name = ? WHERE issuer = ? AND subject = ?')
+          .run(displayName, actor.issuer, actor.subject);
+        db.prepare('INSERT INTO account_audit (id, issuer, subject, action, created_at) VALUES (?, ?, ?, ?, ?)')
+          .run(randomUUID(), actor.issuer, actor.subject, 'account.profile.update', updatedAt);
+        return getUser(actor)!;
+      });
+    },
+    listAdministrativeWorkspaces(scope, query) {
+      return transaction(() => {
+        const condition = `${administrativeWorkspaceCondition}
+          AND (instr(lower(w.name), lower(?)) > 0 OR instr(lower(w.description), lower(?)) > 0)
+          AND (? IS NULL OR EXISTS (SELECT 1 FROM memberships target WHERE target.workspace_id = w.id
+            AND target.issuer = ? AND target.subject = ? AND target.active = 1))
+          AND (? IS NULL OR w.id = ?)`;
+        const parameters = [scope.platformAdministrator ? 1 : 0, scope.actor.issuer, scope.actor.subject,
+          query.search, query.search, query.member?.issuer ?? null, query.member?.issuer ?? null, query.member?.subject ?? null,
+          query.workspaceId ?? null, query.workspaceId ?? null];
+        const total = rowNumber(db.prepare(`SELECT COUNT(*) AS count FROM workspaces w WHERE ${condition}`).get(...parameters)!, 'count');
+        const items = db.prepare(`SELECT w.id, w.name, w.description, w.owner_issuer, w.owner_subject, w.created_at,
+          (SELECT COUNT(*) FROM memberships m WHERE m.workspace_id = w.id AND m.active = 1) AS member_count
+          FROM workspaces w WHERE ${condition} ORDER BY w.name, w.id LIMIT ? OFFSET ?`)
+          .all(...parameters, query.limit, query.offset).map((row): AdministrativeWorkspace => ({
+            id: rowString(row, 'id'), name: rowString(row, 'name'), description: rowString(row, 'description'),
+            owner: { issuer: rowString(row, 'owner_issuer'), subject: rowString(row, 'owner_subject') },
+            createdAt: rowString(row, 'created_at'), memberCount: rowNumber(row, 'member_count'),
+          }));
+        return { items, total };
+      });
+    },
+    listAdministrativeUsers(scope, query) {
+      return transaction(() => {
+        const permissionParameters = [scope.platformAdministrator ? 1 : 0, scope.actor.issuer, scope.actor.subject];
+        const condition = `(? = 1 OR EXISTS (SELECT 1 FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
+          WHERE m.issuer = i.issuer AND m.subject = i.subject AND ${administrativeWorkspaceCondition}))
+          AND (instr(lower(i.display_name), lower(?)) > 0 OR instr(lower(i.subject), lower(?)) > 0
+            OR instr(lower(COALESCE(i.verified_email, '')), lower(?)) > 0)`;
+        const parameters = [scope.platformAdministrator ? 1 : 0, ...permissionParameters, query.search, query.search, query.search];
+        const total = rowNumber(db.prepare(`SELECT COUNT(*) AS count FROM identities i WHERE ${condition}`).get(...parameters)!, 'count');
+        const items = db.prepare(`SELECT i.*,
+          (SELECT COUNT(*) FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
+            WHERE m.issuer = i.issuer AND m.subject = i.subject AND m.active = 1 AND ${administrativeWorkspaceCondition}) AS workspace_count
+          FROM identities i WHERE ${condition} ORDER BY i.display_name, i.issuer, i.subject LIMIT ? OFFSET ?`)
+          .all(...permissionParameters, ...parameters, query.limit, query.offset).map((row): AdministrativeUser => ({
+            ...userRecord(row), workspaceCount: rowNumber(row, 'workspace_count'),
+          }));
+        return { items, total };
+      });
+    },
+    listAdministrativeMembers(workspaceId, scope, query) {
+      return transaction(() => {
+        if (!db.prepare('SELECT 1 FROM workspaces WHERE id = ?').get(workspaceId) || (!scope.platformAdministrator
+          && !actorHasMembership(db, workspaceId, scope.actor, ['owner', 'admin']))) throw new AuthorizationError();
+        const condition = `m.workspace_id = ? AND (instr(lower(i.display_name), lower(?)) > 0
+          OR instr(lower(i.subject), lower(?)) > 0 OR instr(lower(COALESCE(i.verified_email, '')), lower(?)) > 0)`;
+        const parameters = [workspaceId, query.search, query.search, query.search];
+        const total = rowNumber(db.prepare(`SELECT COUNT(*) AS count FROM memberships m JOIN identities i
+          ON i.issuer = m.issuer AND i.subject = m.subject WHERE ${condition}`).get(...parameters)!, 'count');
+        const items = db.prepare(`SELECT i.*, m.role, m.active, m.created_at AS membership_recorded_at
+          FROM memberships m JOIN identities i ON i.issuer = m.issuer AND i.subject = m.subject
+          WHERE ${condition} ORDER BY m.active DESC, i.display_name, i.issuer, i.subject LIMIT ? OFFSET ?`)
+          .all(...parameters, query.limit, query.offset).map((row): AdministrativeMember => ({
+            ...userRecord(row), role: membershipRecord({ ...row, workspace_id: workspaceId }).role,
+            active: rowNumber(row, 'active') === 1, membershipRecordedAt: rowString(row, 'membership_recorded_at'),
+          }));
+        return { items, total };
+      });
+    },
     createWorkspace(input: CreateWorkspace) {
       const createdAt = timestamp(input.createdAt);
       const content = input.content ?? {};
       transaction(() => {
         insertIdentity(db, input.owner, createdAt);
+        if (input.actor) insertIdentity(db, input.actor, createdAt);
         db.prepare(`
           INSERT INTO workspaces
             (id, name, description, owner_issuer, owner_subject, version, content_json, created_at, updated_at)
@@ -544,7 +694,7 @@ export function createSqliteStorage(db: DatabaseSync): WorkspaceStorage {
         }
         insertAudit(db, {
           workspaceId: input.id,
-          actor: input.owner,
+          actor: input.actor ?? input.owner,
           action: 'workspace.create',
           entityId: input.id,
           createdAt,
@@ -854,7 +1004,7 @@ export function createSqliteStorage(db: DatabaseSync): WorkspaceStorage {
       const createdAt = timestamp();
       let updated: WorkspaceMembership | null = null;
       transaction(() => {
-        if (!actorHasMembership(db, input.workspaceId, input.actor, ['owner', 'admin'])) {
+        if (!input.platformAdministrator && !actorHasMembership(db, input.workspaceId, input.actor, ['owner', 'admin'])) {
           throw new AuthorizationError();
         }
         const current = getMembership(input.workspaceId, input.member);
@@ -868,12 +1018,13 @@ export function createSqliteStorage(db: DatabaseSync): WorkspaceStorage {
           if (rowNumber(activeAdmins!, 'count') <= 1) throw new AuthorizationError();
         }
 
+        insertIdentity(db, input.actor, createdAt);
         insertIdentity(db, input.member, createdAt);
         if (current) {
           db.prepare(`
-            UPDATE memberships SET role = COALESCE(?, role), active = ?, created_at = ?
+            UPDATE memberships SET role = COALESCE(?, role), active = ?
             WHERE workspace_id = ? AND issuer = ? AND subject = ?
-          `).run(input.role, input.role === null ? 0 : 1, createdAt,
+          `).run(input.role, input.role === null ? 0 : 1,
             input.workspaceId, input.member.issuer, input.member.subject);
         } else if (input.role !== null) {
           insertMembership(db, input.workspaceId, input.member, input.role, createdAt);
