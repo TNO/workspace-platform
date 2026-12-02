@@ -34,7 +34,7 @@ import {
 
 export { AuthorizationError, InvitationRejectedError, MutationReplayError, RevisionConflictError };
 
-const LATEST_SCHEMA_VERSION = 5;
+const LATEST_SCHEMA_VERSION = 6;
 
 const migrations = [
   {
@@ -216,6 +216,21 @@ const migrations = [
       CREATE UNIQUE INDEX shares_active_document_idx
         ON shares(source_workspace_id, target_workspace_id, document_id)
         WHERE status IN ('requested', 'offered', 'accepted');
+    `,
+  },
+  {
+    version: 6,
+    sql: `
+      CREATE TABLE document_presence (
+        workspace_id TEXT NOT NULL,
+        document_id TEXT NOT NULL,
+        issuer TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        PRIMARY KEY (document_id, issuer, subject),
+        FOREIGN KEY (workspace_id, document_id) REFERENCES documents(workspace_id, id) ON DELETE RESTRICT,
+        FOREIGN KEY (issuer, subject) REFERENCES identities(issuer, subject) ON DELETE RESTRICT
+      );
     `,
   },
 ] as const;
@@ -742,6 +757,49 @@ export function createSqliteStorage(db: DatabaseSync): WorkspaceStorage {
         const copy = getDocument(workspaceId, documentId);
         if (!copy) throw new Error('Fork did not persist.');
         return copy;
+      });
+    },
+    updatePresence(workspaceId, documentId, actor, now) {
+      transaction(() => {
+        const document = db.prepare(`
+          SELECT created_by_issuer, created_by_subject FROM documents
+          WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL
+        `).get(workspaceId, documentId);
+        const creator = document && rowString(document, 'created_by_issuer') === actor.issuer
+          && rowString(document, 'created_by_subject') === actor.subject;
+        if (!document || !actorHasMembership(db, workspaceId, actor, ['owner', 'admin', 'editor', 'member'])
+          || (!creator && !documentGrant(db, workspaceId, documentId, actor, 'edit'))) {
+          throw new AuthorizationError();
+        }
+        db.prepare('DELETE FROM document_presence WHERE document_id = ? AND expires_at <= ?').run(documentId, now);
+        db.prepare(`
+          INSERT INTO document_presence (workspace_id, document_id, issuer, subject, expires_at)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(document_id, issuer, subject) DO UPDATE SET expires_at = excluded.expires_at
+        `).run(workspaceId, documentId, actor.issuer, actor.subject,
+          new Date(Date.parse(now) + 60_000).toISOString());
+      });
+    },
+    listPresence(workspaceId, documentId, actor, now) {
+      return transaction(() => {
+        if (!this.getReadableDocument(workspaceId, documentId, actor, 'draft')) throw new AuthorizationError();
+        return db.prepare(`
+          SELECT p.issuer, p.subject, p.expires_at FROM document_presence p
+          JOIN memberships m ON m.workspace_id = p.workspace_id
+            AND m.issuer = p.issuer AND m.subject = p.subject AND m.active = 1
+          JOIN documents d ON d.id = p.document_id AND d.workspace_id = p.workspace_id
+          WHERE p.workspace_id = ? AND p.document_id = ? AND p.expires_at > ?
+            AND (d.created_by_issuer = p.issuer AND d.created_by_subject = p.subject OR EXISTS (
+              SELECT 1 FROM document_grants g WHERE g.workspace_id = p.workspace_id
+                AND g.document_id = p.document_id AND g.issuer = p.issuer
+                AND g.subject = p.subject AND g.permission = 'edit'
+            ))
+          ORDER BY p.issuer, p.subject
+        `).all(workspaceId, documentId, now).map((row) => ({
+          issuer: rowString(row, 'issuer'),
+          subject: rowString(row, 'subject'),
+          expiresAt: rowString(row, 'expires_at'),
+        }));
       });
     },
     setMembership(input: SetWorkspaceMembership) {

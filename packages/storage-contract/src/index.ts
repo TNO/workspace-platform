@@ -5,6 +5,10 @@ export interface IdentityKey {
   subject: string;
 }
 
+export interface DocumentPresence extends IdentityKey {
+  expiresAt: string;
+}
+
 export type WorkspaceRole = 'owner' | 'admin' | 'editor' | 'member';
 
 export interface WorkspaceMembership {
@@ -201,6 +205,8 @@ export interface WorkspaceStorage {
   listShares(workspaceId: string, actor: IdentityKey): ShareSummary[];
   listReceivedDocuments(workspaceId: string, actor: IdentityKey): DocumentRecord[];
   forkReceivedDocument(workspaceId: string, shareId: string, actor: IdentityKey, documentId: string): DocumentRecord;
+  updatePresence(workspaceId: string, documentId: string, actor: IdentityKey, now: string): void;
+  listPresence(workspaceId: string, documentId: string, actor: IdentityKey, now: string): DocumentPresence[];
   setMembership(input: SetWorkspaceMembership): WorkspaceMembership | null;
   createInvitation(input: CreateInvitation): InvitationRecord;
   getInvitation(id: string): InvitationRecord | null;

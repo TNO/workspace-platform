@@ -229,6 +229,22 @@ export function createWorkspaceApi({
   app.get('/api/v1/workspaces/:workspaceId/received', (context) =>
     context.json(storage.listReceivedDocuments(context.req.param('workspaceId'), context.get('principal'))));
 
+  app.on(['GET', 'POST'], '/api/v1/workspaces/:workspaceId/documents/:documentId/presence', (context) => {
+    const workspaceId = context.req.param('workspaceId');
+    const documentId = context.req.param('documentId');
+    const actor = context.get('principal');
+    if (!storage.getReadableDocument(workspaceId, documentId, actor, 'draft')) {
+      return jsonResponseError(context, 'not_found', 404);
+    }
+    const limited = rateLimit(context, workspaceId, 'document.presence', 120);
+    if (limited) return limited;
+    if (context.req.method === 'POST') {
+      storage.updatePresence(workspaceId, documentId, actor, now());
+      return context.body(null, 204);
+    }
+    return context.json(storage.listPresence(workspaceId, documentId, actor, now()));
+  });
+
   app.get('/api/v1/workspaces/:workspaceId/documents/:documentId', (context) => {
     const workspaceId = context.req.param('workspaceId');
     const actor = context.get('principal');
