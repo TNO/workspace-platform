@@ -575,10 +575,14 @@ export function createSqliteStorage(db: DatabaseSync): WorkspaceStorage {
         if (!actorHasMembership(db, workspaceId, actor, ['owner', 'admin', 'editor', 'member'])) {
           throw new AuthorizationError();
         }
-        return db.prepare('SELECT id FROM documents WHERE workspace_id = ? AND deleted_at IS NULL ORDER BY id')
+        return db.prepare('SELECT id, created_by_issuer, created_by_subject FROM documents WHERE workspace_id = ? AND deleted_at IS NULL ORDER BY id')
           .all(workspaceId).flatMap((row) => {
             const document = this.getReadableDocument(workspaceId, rowString(row, 'id'), actor, 'draft');
-            return document ? [document] : [];
+            const creator = rowString(row, 'created_by_issuer') === actor.issuer
+              && rowString(row, 'created_by_subject') === actor.subject;
+            const permission: 'read' | 'edit' = creator || documentGrant(db, workspaceId, rowString(row, 'id'), actor, 'edit')
+              ? 'edit' : 'read';
+            return document ? [{ ...document, permission }] : [];
           });
       });
     },

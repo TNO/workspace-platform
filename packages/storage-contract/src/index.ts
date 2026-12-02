@@ -135,6 +135,10 @@ export interface DocumentRecord {
   updatedAt: string;
 }
 
+export interface WorkspaceDocument extends DocumentRecord {
+  permission: 'read' | 'edit';
+}
+
 export interface SaveDocument {
   workspaceId: string;
   documentId: string;
@@ -202,7 +206,7 @@ export interface WorkspaceStorage {
   getWorkspace(id: string): WorkspaceRecord | null;
   getMembership(workspaceId: string, identity: IdentityKey): WorkspaceMembership | null;
   listWorkspaces(actor: IdentityKey): ManagedWorkspace[];
-  listWorkspaceDocuments(workspaceId: string, actor: IdentityKey): DocumentRecord[];
+  listWorkspaceDocuments(workspaceId: string, actor: IdentityKey): WorkspaceDocument[];
   importDocuments(workspaceId: string, actor: IdentityKey, documents: JsonValue[]): DocumentRecord[];
   setDirectoryListed(workspaceId: string, actor: IdentityKey, listed: boolean): void;
   listDirectory(workspaceId: string, actor: IdentityKey): DirectoryEntry[];

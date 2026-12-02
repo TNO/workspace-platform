@@ -8,7 +8,7 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@hono/node-server": "^1.19.0",
+    "@hono/node-server": "^2.1.11",
     "@workspace-platform/contracts": "workspace:*",
     "@workspace-platform/identity": "workspace:*",
     "@workspace-platform/storage-contract": "workspace:*",

@@ -34,11 +34,18 @@ test('a signed-in user creates a managed workspace, imports documents and explic
   assert.deepEqual(documents[0]?.content, { title: 'First', steps: [] });
   assert.deepEqual(await (await request(`/api/v1/workspaces/${workspace.id}/documents`, 'editor')).json(), []);
   const document = documents[0]!;
+  await request(`/api/v1/workspaces/${workspace.id}/documents/${document.id}/grants`,
+    'owner', 'PUT', { issuer: editor.issuer, subject: editor.subject, permission: 'read', granted: true });
+  const readOnly = await (await request(`/api/v1/workspaces/${workspace.id}/documents`, 'editor')).json() as
+    Array<{ permission: string }>;
+  assert.equal(readOnly[0]?.permission, 'read');
   const grant = await request(`/api/v1/workspaces/${workspace.id}/documents/${document.id}/grants`,
     'owner', 'PUT', { issuer: editor.issuer, subject: editor.subject, permission: 'edit', granted: true });
   assert.equal(grant.status, 204);
-  const readable = await (await request(`/api/v1/workspaces/${workspace.id}/documents`, 'editor')).json() as unknown[];
+  const readable = await (await request(`/api/v1/workspaces/${workspace.id}/documents`, 'editor')).json() as
+    Array<{ permission: string }>;
   assert.equal(readable.length, 1);
+  assert.equal(readable[0]?.permission, 'edit');
   assert.equal((await request(`/api/v1/workspaces/${workspace.id}/documents/${document.id}`, 'editor',
     'PUT', { expectedRevision: 1, mutationId: 'edit', content: { title: 'Edited' } })).status, 200);
   storage.grantDocumentAccess({

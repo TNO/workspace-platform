@@ -1,6 +1,6 @@
 import m from 'mithril';
 import { createOidcClient, type OidcClient } from '@workspace-platform/oidc-client';
-import type { DocumentRecord, ManagedWorkspace } from '@workspace-platform/storage-contract';
+import type { DocumentRecord, ManagedWorkspace, WorkspaceDocument } from '@workspace-platform/storage-contract';
 import './styles.css';
 
 interface Session {
@@ -17,6 +17,7 @@ interface PublicConfig {
 interface VisibleDocument extends DocumentRecord {
   draft: boolean;
   received: boolean;
+  editable: boolean;
 }
 
 let client: OidcClient | undefined;
@@ -27,7 +28,7 @@ let documents: VisibleDocument[] = [];
 let selected: VisibleDocument | undefined;
 let text = '';
 let savedText = '';
-let latest: DocumentRecord | undefined;
+let latest: VisibleDocument | undefined;
 let stale = false;
 let cursor = '';
 let busy = false;
@@ -96,29 +97,54 @@ function mayLeave(): boolean {
   return !unsaved() || window.confirm('Discard your unsaved document edits?');
 }
 
-async function loadWorkspace(next: ManagedWorkspace): Promise<void> {
+async function loadWorkspace(next: ManagedWorkspace, preserveEdits = false): Promise<void> {
   const [drafts, snapshot, received] = await Promise.all([
-    api<DocumentRecord[]>(`/workspaces/${next.id}/documents`),
+    api<WorkspaceDocument[]>(`/workspaces/${next.id}/documents`),
     api<{ documents: DocumentRecord[]; cursor: string }>(`/workspaces/${next.id}/sync`),
     next.role === 'admin' ? Promise.resolve([] as DocumentRecord[])
       : api<DocumentRecord[]>(`/workspaces/${next.id}/received`),
   ]);
   const combined = new Map<string, VisibleDocument>();
-  for (const document of snapshot.documents) combined.set(document.id, { ...document, draft: false, received: false });
-  for (const document of drafts) combined.set(document.id, { ...document, draft: true, received: false });
-  for (const document of received) combined.set(document.id, { ...document, draft: false, received: true });
+  for (const document of snapshot.documents) combined.set(document.id, { ...document, draft: false, received: false, editable: false });
+  for (const document of drafts) combined.set(document.id, { ...document, draft: true, received: false, editable: document.permission === 'edit' });
+  for (const document of received) combined.set(document.id, { ...document, draft: false, received: true, editable: false });
+  if (preserveEdits && selected) {
+    const current = combined.get(selected.id);
+    if (!current?.draft) {
+      markStale();
+      throw new Error('Document access was removed. Your unsaved edits are preserved; copy them before leaving.');
+    }
+    selected = { ...selected, editable: current.editable };
+    latest = current.revision !== selected.revision ? current : undefined;
+  } else {
+    selected = undefined;
+    latest = undefined;
+    text = savedText = '';
+    presenceCount = 0;
+  }
   workspace = next;
   documents = [...combined.values()];
   cursor = snapshot.cursor;
   stale = false;
-  selected = undefined;
-  latest = undefined;
-  text = savedText = '';
-  presenceCount = 0;
 }
 
 async function refreshRoles(): Promise<void> {
   session = await api<Session>('/me');
+  if (workspace) {
+    const current = session.workspaces.find(({ id }) => id === workspace?.id);
+    if (current) workspace = current;
+    else markStale();
+  }
+}
+
+async function refreshWorkspace(): Promise<void> {
+  const id = workspace?.id;
+  if (!id) return;
+  await refreshRoles();
+  const current = session?.workspaces.find((item) => item.id === id);
+  if (!current) throw new Error('Workspace access was removed. Copy your unsaved edits before leaving.');
+  await loadWorkspace(current, unsaved());
+  message = 'Workspace access and roles refreshed. Unsaved edits are preserved.';
 }
 
 async function createWorkspace(): Promise<void> {
@@ -166,13 +192,14 @@ async function saveDocument(): Promise<void> {
     const saved = await api<DocumentRecord>(`/workspaces/${workspace.id}/documents/${document.id}`, 'PUT', {
       expectedRevision: document.revision, mutationId: crypto.randomUUID(), content: JSON.parse(text),
     });
-    selected = { ...saved, draft: true, received: false };
+    selected = { ...saved, draft: true, received: false, editable: true };
     documents = documents.map((item) => item.id === saved.id ? selected! : item);
     savedText = text;
     message = 'Draft saved.';
   } catch (cause) {
     if (!(cause instanceof ApiError) || cause.status !== 409) throw cause;
-    latest = await api<DocumentRecord>(`/workspaces/${workspace.id}/documents/${document.id}?visibility=draft`);
+    const current = await api<DocumentRecord>(`/workspaces/${workspace.id}/documents/${document.id}?visibility=draft`);
+    latest = { ...current, draft: true, received: false, editable: document.editable };
     error = 'Someone saved a newer revision. Your unsaved edits are preserved. Compare both versions before resolving.';
   }
 }
@@ -199,15 +226,11 @@ async function checkAccess(): Promise<void> {
 }
 
 async function updatePresence(): Promise<void> {
-  if (!selected?.draft || !workspace || busy || stale) return;
+  if (!selected?.editable || !workspace || busy || stale) return;
   const document = selected;
   const target = workspace;
   try {
-    // A read grant can open a draft but does not authorize an editing heartbeat.
-    const response = await fetch(`/api/v1/workspaces/${target.id}/documents/${document.id}/presence`, {
-      method: 'POST', headers: { authorization: `Bearer ${client?.getAccessToken() ?? ''}` },
-    });
-    if (!response.ok && response.status !== 403) throw new ApiError(response.status, 'presence_failed');
+    await api(`/workspaces/${target.id}/documents/${document.id}/presence`, 'POST');
     const active = await api<Array<{ issuer: string; subject: string }>>(
       `/workspaces/${target.id}/documents/${document.id}/presence`);
     if (selected !== document || workspace !== target) return;
@@ -263,7 +286,8 @@ const App: m.Component = {
         m('p', 'Auth0 handles authentication. Workspace roles come from this instance, not from browser claims.'),
         m('button', { disabled: busy, onclick: () => void run(async () => {
           sessionStorage.setItem('platform:return', consumer ? '/app/' : '/');
-          await client?.startLogin();
+          if (!client) throw new Error('Authentication configuration is incomplete. Restart the API with valid Auth0 settings.');
+          await client.startLogin();
         }) }, 'Log in via Auth0'),
       ]) : [
         m('section.card', [
@@ -291,23 +315,7 @@ const App: m.Component = {
           m('h2', workspace.name),
           m('p', workspace.description),
           stale ? m('p.error', { role: 'alert' }, 'This workspace snapshot is stale. Saving is disabled until you refresh access.') : null,
-          m('button', { disabled: busy, onclick: () => void run(async () => {
-            if (unsaved()) {
-              await refreshRoles();
-              const current = session?.workspaces.find(({ id }) => id === workspace?.id);
-              if (!current) throw new Error('Workspace access was removed. Copy your unsaved edits before leaving.');
-              const fresh = selected ? await api<DocumentRecord>(
-                `/workspaces/${current.id}/documents/${selected.id}?visibility=draft`) : undefined;
-              if (fresh && selected && fresh.revision !== selected.revision) latest = fresh;
-              const snapshot = await api<{ cursor: string }>(`/workspaces/${current.id}/sync`);
-              workspace = current;
-              cursor = snapshot.cursor;
-              stale = false;
-              message = 'Access checked. Your unsaved edits are still preserved.';
-              return;
-            }
-            await loadWorkspace(workspace!);
-          }) }, 'Refresh workspace'),
+          m('button', { disabled: busy, onclick: () => void run(refreshWorkspace) }, 'Refresh workspace'),
           ['owner', 'admin', 'editor'].includes(workspace.role) ? m('label.file-action', [
             'Import JSON collection',
             m('input', { type: 'file', accept: '.json,application/json', disabled: busy || stale, onchange: importFile }),
@@ -315,13 +323,14 @@ const App: m.Component = {
           m('p', 'An array imports one draft per entry (up to 100). Other JSON is preserved as one document, including shared resources. The importer becomes the custodian; managers grant editors explicitly.'),
           documents.length ? m('ul.document-list', documents.map((document) => m('li', { key: document.id }, [
             m('button', { disabled: busy, onclick: () => chooseDocument(document) }, title(document)),
-            m('span', ` v${document.revision} / ${document.received ? 'Received (read-only)' : document.draft ? 'Draft' : 'Published (read-only)'}`),
+            m('span', ` v${document.revision} / ${document.received ? 'Received (read-only)' : document.draft
+              ? document.editable ? 'Draft' : 'Draft (read-only)' : 'Published (read-only)'}`),
           ]))) : m('p', 'No accessible documents. Import JSON or ask a manager for a document grant.'),
           selected ? m('section.editor', [
             m('h3', title(selected)),
             m('label.field', { for: 'document-json' }, [
               m('span', `Document JSON / revision ${selected.revision}`),
-              m('textarea#document-json', { value: text, readonly: !selected.draft, spellcheck: false,
+              m('textarea#document-json', { value: text, readonly: !selected.editable, spellcheck: false,
                 oninput: (event: Event) => { text = (event.target as HTMLTextAreaElement).value; } }),
             ]),
             selected.draft ? m('p', `${presenceCount} other active editor(s). Presence is advisory, expires after a minute, and never locks a document.`) : null,
@@ -330,16 +339,16 @@ const App: m.Component = {
               m('h4', `Newer server revision ${latest.revision}`),
               m('pre', JSON.stringify(latest.content, null, 2)),
               m('button', { disabled: busy, onclick: () => {
-                selected = { ...latest!, draft: true, received: false }; latest = undefined;
+                selected = latest!; latest = undefined;
                 message = 'Your edits are preserved against the newer revision. Review them, then save explicitly.';
               } }, 'Keep my edits against this revision'),
               m('button', { disabled: busy, onclick: () => {
                 if (!window.confirm('Discard your unsaved edits and use the server version?')) return;
-                selected = { ...latest!, draft: true, received: false }; latest = undefined;
+                selected = latest!; latest = undefined;
                 text = savedText = JSON.stringify(selected.content, null, 2);
               } }, 'Discard my edits and use server version'),
             ]) : null,
-            selected.draft ? m('button', { disabled: busy || stale || !!latest || !unsaved(),
+            selected.editable ? m('button', { disabled: busy || stale || !!latest || !unsaved(),
               onclick: () => void run(saveDocument) }, 'Save draft') : null,
             selected.draft && ['owner', 'admin'].includes(workspace.role) ? m('div.actions', [
               m('button', { disabled: busy || stale || unsaved(), onclick: () => void run(async () => {
@@ -399,7 +408,10 @@ void run(async () => {
   const response = await fetch('/api/v1/config');
   if (!response.ok) throw new Error('Could not load configuration. Start the API with pnpm dev:api.');
   config = await response.json() as PublicConfig;
-  if (!config.configured || !config.issuer || !config.clientId || !config.audience) return;
+  if (!config.configured) return;
+  if (!config.issuer || !config.clientId || !config.audience) {
+    throw new Error('Authentication configuration is incomplete. Restart the API with valid Auth0 settings.');
+  }
   client = createOidcClient({
     issuer: config.issuer, clientId: config.clientId, audience: config.audience,
     authorizationUrl: `${config.issuer}authorize`, tokenUrl: `${config.issuer}oauth/token`,
