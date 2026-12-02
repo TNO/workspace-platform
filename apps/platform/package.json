@@ -1,0 +1,20 @@
+{
+  "name": "@workspace-platform/platform",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5176 --strictPort",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@workspace-platform/contracts": "workspace:*",
+    "@workspace-platform/oidc-client": "workspace:*",
+    "@workspace-platform/storage-contract": "workspace:*",
+    "mithril": "^2.3.8"
+  },
+  "devDependencies": {
+    "@types/mithril": "^2.2.2",
+    "vite": "^6.4.1"
+  }
+}

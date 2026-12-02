@@ -22,3 +22,4 @@ Provide a dedicated, accessible administration experience for managed instances 
 ## Agent Notes
 - Blocked on 0008: the required in-instance sharing workflows are not complete.
 - 2026-12-02: Unblocked by completion of 0008; policy, retention, and privacy capabilities still depend on the decisions tracked in 0013.
+- 2026-12-02: A minimal managed happy-path UI now exists in `apps/platform/` for Auth0 login, workspace creation, JSON import, membership assignment, document grants, and publication. The full directory/sharing, invitation, audit, policy, privacy and retention UI remains open. Platform-admin gating is tracked separately in 0021.

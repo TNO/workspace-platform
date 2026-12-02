@@ -8,11 +8,13 @@
     "node": ">=22.5"
   },
   "scripts": {
+    "dev:api": "tsx apps/api/src/server.ts",
+    "dev:platform": "pnpm --filter @workspace-platform/platform dev",
     "lint": "eslint .",
     "generate:sbom": "node scripts/generate-sbom.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json && pnpm --filter @workspace-platform/api typecheck",
     "test": "tsx --test tests/*.test.ts",
-    "build": "pnpm --filter @workspace-platform/demo build && pnpm --filter @workspace-platform/api build"
+    "build": "pnpm --filter @workspace-platform/demo build && pnpm --filter @workspace-platform/platform build && pnpm --filter @workspace-platform/api build"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

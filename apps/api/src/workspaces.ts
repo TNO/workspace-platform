@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import type { AccessTokenVerifier } from '@workspace-platform/identity';
 import type { JsonValue } from '@workspace-platform/contracts';
 import {
@@ -68,6 +69,16 @@ export function createWorkspaceApi({
   app.use('/api/v1/workspaces', authenticate);
   app.use('/api/v1/workspaces/*', authenticate);
   app.use('/api/v1/invitations/*', authenticate);
+  app.use('/api/v1/me', authenticate);
+  app.use('/api/v1/workspaces/:workspaceId/collections', bodyLimit({
+    maxSize: 2_000_000,
+    onError: (context) => context.json({ error: { code: 'payload_too_large' } }, 413),
+  }));
+
+  app.get('/api/v1/me', (context) => {
+    const actor = context.get('principal');
+    return context.json({ issuer: actor.issuer, subject: actor.subject, workspaces: storage.listWorkspaces(actor) });
+  });
 
   function rateLimit(
     context: Context<AuthenticatedEnvironment>,
@@ -228,6 +239,46 @@ export function createWorkspaceApi({
 
   app.get('/api/v1/workspaces/:workspaceId/received', (context) =>
     context.json(storage.listReceivedDocuments(context.req.param('workspaceId'), context.get('principal'))));
+
+  app.get('/api/v1/workspaces/:workspaceId/documents', (context) => {
+    const workspaceId = context.req.param('workspaceId');
+    const actor = context.get('principal');
+    if (!storage.getMembership(workspaceId, actor)?.active) return jsonResponseError(context, 'not_found', 404);
+    const limited = rateLimit(context, workspaceId, 'document.list', 60);
+    if (limited) return limited;
+    return context.json(storage.listWorkspaceDocuments(workspaceId, actor));
+  });
+
+  app.post('/api/v1/workspaces/:workspaceId/collections', async (context) => {
+    const workspaceId = context.req.param('workspaceId');
+    const actor = context.get('principal');
+    if (!storage.getMembership(workspaceId, actor)?.active) return jsonResponseError(context, 'not_found', 404);
+    const limited = rateLimit(context, workspaceId, 'collection.import', 10);
+    if (limited) return limited;
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!isRecord(body) || !Array.isArray(body.documents) || body.documents.length < 1
+      || body.documents.length > 100 || !body.documents.every(isJsonValue)) {
+      return jsonResponseError(context, 'invalid_request', 400);
+    }
+    return context.json(storage.importDocuments(workspaceId, actor, body.documents), 201);
+  });
+
+  app.put('/api/v1/workspaces/:workspaceId/documents/:documentId/grants', async (context) => {
+    const workspaceId = context.req.param('workspaceId');
+    const actor = context.get('principal');
+    if (!storage.getMembership(workspaceId, actor)?.active) return jsonResponseError(context, 'not_found', 404);
+    const limited = rateLimit(context, workspaceId, 'document.grant', 30);
+    if (limited) return limited;
+    const body: unknown = await context.req.json().catch(() => null);
+    const grantee = identity(body);
+    if (!isRecord(body) || !grantee || !(body.permission === 'read' || body.permission === 'edit')
+      || typeof body.granted !== 'boolean') return jsonResponseError(context, 'invalid_request', 400);
+    storage.grantDocumentAccess({
+      workspaceId, documentId: context.req.param('documentId'), actor,
+      grantee, permission: body.permission, granted: body.granted,
+    });
+    return context.body(null, 204);
+  });
 
   app.on(['GET', 'POST'], '/api/v1/workspaces/:workspaceId/documents/:documentId/presence', (context) => {
     const workspaceId = context.req.param('workspaceId');

@@ -83,6 +83,22 @@ test('rejects callback state mismatches without exchanging a code', async () => 
   assert.equal(storage.getItem('oidc:code-verifier'), null);
 });
 
+test('permits loopback HTTP callbacks for local testing but rejects remote HTTP callbacks', () => {
+  const config = {
+    issuer: 'https://tenant.eu.auth0.com/',
+    clientId: 'spa-client',
+    authorizationUrl: 'https://tenant.eu.auth0.com/authorize',
+    tokenUrl: 'https://tenant.eu.auth0.com/oauth/token',
+    redirectUri: 'http://127.0.0.1:5176/callback',
+    audience: 'https://api.example.test',
+  };
+  const options = { storage: new MemoryStorage(), navigate: () => {} };
+  assert.doesNotThrow(() => createOidcClient(config, options));
+  assert.throws(() => createOidcClient({
+    ...config, redirectUri: 'http://app.example.test/callback',
+  }, options));
+});
+
 class MemoryStorage {
   private readonly values = new Map<string, string>();
 

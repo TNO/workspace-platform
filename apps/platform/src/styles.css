@@ -1,0 +1,37 @@
+@import '../../demo/src/styles.css';
+
+.container { max-width: 64rem; padding-top: 2rem; }
+h1 { font-size: 2rem; }
+h2 { margin-bottom: 0.75rem; }
+h3, h4 { margin-top: 2rem; }
+p { max-width: 72ch; line-height: 1.55; }
+a { color: #315c91; text-underline-offset: 0.2em; }
+button, input, select, textarea { font: inherit; }
+button {
+  min-height: 2.75rem;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid #536478;
+  border-radius: 0.35rem;
+  background: #fff;
+  color: #17212f;
+  cursor: pointer;
+}
+button:hover { background: #e8eef6; }
+button:disabled { color: #536478; background: #eef1f4; cursor: not-allowed; }
+:focus-visible { outline: 3px solid #315c91; outline-offset: 2px; }
+::selection { background: #d3e2f4; color: #17212f; }
+.field { display: grid; gap: 0.5rem; margin: 1rem 0; max-width: 42rem; }
+input, select, textarea { padding: 0.65rem; border: 1px solid #536478; border-radius: 0.35rem; }
+textarea { min-height: 20rem; font-family: ui-monospace, monospace; resize: vertical; width: 100%; box-sizing: border-box; }
+.workspace { margin-top: 2.5rem; border-top: 1px solid #c1cbd6; }
+.workspace-list, .document-list { padding: 0; list-style: none; }
+.workspace-list li, .document-list li { margin: 0.75rem 0; overflow-wrap: anywhere; }
+.identity, pre { overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; padding: 1rem; background: #eef1f4; }
+.file-action { margin: 1rem 0 1rem 0.5rem; }
+.conflict button { margin: 0.5rem 0.5rem 0.5rem 0; }
+@media (max-width: 40rem) {
+  .container { padding: 1.5rem 1rem; }
+  .card { padding: 1rem; }
+  .workspace-list li, .document-list li { display: grid; gap: 0.4rem; }
+}

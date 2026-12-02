@@ -53,7 +53,11 @@ export function createOidcClient(config: OidcClientConfig, options: OidcClientOp
   validateHttpsUrl(config.issuer, 'OIDC issuer');
   const authorizationUrl = validateHttpsUrl(config.authorizationUrl, 'Authorization URL');
   const tokenUrl = validateHttpsUrl(config.tokenUrl, 'Token URL');
-  const redirectUri = validateHttpsUrl(config.redirectUri, 'Redirect URI');
+  const redirectUri = new URL(config.redirectUri);
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(redirectUri.hostname);
+  if (redirectUri.protocol !== 'https:' && !(redirectUri.protocol === 'http:' && loopback)) {
+    throw new Error('Redirect URI must use HTTPS, except on loopback development hosts.');
+  }
   if (!config.clientId.trim() || !config.audience.trim()) {
     throw new Error('OIDC client ID and API audience are required.');
   }

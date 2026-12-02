@@ -43,11 +43,67 @@ The local JSON envelope is intentionally small; `content` is opaque to the frame
 
 ## Managed API foundation
 
-The API exposes an injectable Hono router via `createWorkspaceApi({ storage, verifier, cursorSecret })`; this repository does not configure an HTTP listener, identity tenant, or deployment. Configure the OIDC verifier with a trusted issuer, audience, and HTTPS JWKS URL. The cursor secret must be at least 32 bytes and is deployment-managed; rotating it invalidates existing sync cursors.
+The API exposes an injectable Hono router via `createWorkspaceApi({ storage, verifier, cursorSecret })` and a loopback-only development HTTP listener. Configure the OIDC verifier with a trusted issuer, audience, and HTTPS JWKS URL. The cursor secret must be at least 32 bytes and is deployment-managed; rotating it invalidates existing sync cursors.
 
 The managed routes cover workspace creation and metadata, membership/invitation management, document saves and deletion, publication, and snapshot/delta sync under `/api/v1/`. Document writes use per-document revisions and mutation IDs; access is rechecked in the SQLite transaction. Invitation secrets are returned only on creation, stored as hashes, and never written to audit entries. The standalone demo continues to use browser storage without these routes.
 
 In-instance federation is opt-in. Workspace owners can list workspace metadata in the directory and offer published documents to another workspace; recipient administrators must accept before members can read them. Recipient administrators can request documents from listed workspaces, but source-owner approval and recipient acceptance are still required. Received documents are read-only references to the current published revision; withdrawal or revocation removes access. They are separate from the workspace snapshot and delta feed: clients must refetch `/api/v1/workspaces/:workspaceId/received` to observe source updates or withdrawals and discard stale copies. An owner may explicitly allow an independent fork, which survives revocation. No received document can be re-shared directly.
+
+## Test the localhost happy path
+
+The managed platform is separate from the offline demo and uses real Auth0
+authorization-code/PKCE login. Passwords stay with Auth0; access tokens stay in
+memory and are not persisted. No refresh token is requested. Auth0 may show its
+consent screen on localhost.
+
+1. Copy `.env.example` to `.env` and configure an Auth0 tenant hostname, a public
+   SPA client ID, and an RS256 API audience. Do not configure a SPA client secret.
+   Register `http://127.0.0.1:5176/callback` as the callback, and
+   `http://127.0.0.1:5176` as the allowed CORS/web origin. Enable the intended
+   login connection for the SPA. Use authorization-code grant and no refresh
+   tokens.
+2. In separate terminals at the repository root, run `pnpm dev:api` and
+   `pnpm dev:platform`. Use Node 22.19+ for the native environment-file loader.
+   Open **http://127.0.0.1:5176/**; do not substitute `localhost` without also
+   changing the Auth0 callback/origins.
+3. Log in, create a workspace, and select it. Its creator is automatically the
+   owner/manager. This development profile still allows any authenticated user
+   to create a workspace; instance platform-admin gating is tracked in 0021.
+4. Optionally import JSON. An array imports one draft per entry, atomically;
+   an object stays intact as one document. Imports are limited to 100 documents
+   and the UI accepts files below 1 MB. Consumer-specific crime-script and Spark
+   adapters are not part of this test screen: do not split shared taxonomy or
+   other resource references manually.
+5. Choose **Open generic app**, log in through the same Auth0 configuration, and
+   select the workspace. Auth0 SSO may skip password entry; tokens are never
+   passed between views in URLs or browser storage. Roles are loaded from
+   `/api/v1/me`, not trusted from client claims.
+
+SQLite data is persisted at `.local/workspaces.sqlite`. `.env` and `.local/` are
+ignored by Git. Without `CURSOR_SECRET`, the development server generates a new
+secret on every restart and warns that existing cursors will expire.
+
+### Initial ownership and editing
+
+For imports without framework ownership, the importer becomes each document's
+initial custodian (creator). Domain JSON remains unchanged: a platform creator
+is not automatically a crime-script author or another domain-specific owner.
+Managers should assign workspace membership first, then grant `edit` for
+specific documents. An editor role alone does not permit editing someone else's
+draft. Members can read published documents; private draft reads require creator
+access or a grant. Administrators do not implicitly gain content access.
+
+In the platform, add a member using the Auth0 subject shown on their role screen;
+the current test UI supports identities from the same issuer. Then select a
+document and grant that member read or edit access. Creator reassignment is not
+implemented; grants delegate access without rewriting historical custody.
+Publication is an explicit manager action. Received documents remain read-only.
+
+The generic editor preserves unsaved text on a revision conflict and requires an
+explicit choice before retrying against the latest revision or discarding edits.
+Presence is advisory and expires after one minute. Access-change notifications
+disable saving until access is refreshed. This is a development test surface,
+not the complete administration SPA, PAX integration, or an approved deployment.
 
 ## Decisions and security
 

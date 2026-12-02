@@ -78,6 +78,13 @@ export interface WorkspaceRecord {
   updatedAt: string;
 }
 
+export interface ManagedWorkspace {
+  id: string;
+  name: string;
+  description: string;
+  role: WorkspaceRole;
+}
+
 export interface DirectoryEntry {
   id: string;
   name: string;
@@ -194,6 +201,9 @@ export interface WorkspaceStorage {
   createWorkspace(input: CreateWorkspace): WorkspaceRecord;
   getWorkspace(id: string): WorkspaceRecord | null;
   getMembership(workspaceId: string, identity: IdentityKey): WorkspaceMembership | null;
+  listWorkspaces(actor: IdentityKey): ManagedWorkspace[];
+  listWorkspaceDocuments(workspaceId: string, actor: IdentityKey): DocumentRecord[];
+  importDocuments(workspaceId: string, actor: IdentityKey, documents: JsonValue[]): DocumentRecord[];
   setDirectoryListed(workspaceId: string, actor: IdentityKey, listed: boolean): void;
   listDirectory(workspaceId: string, actor: IdentityKey): DirectoryEntry[];
   offerShare(input: CreateShare): void;

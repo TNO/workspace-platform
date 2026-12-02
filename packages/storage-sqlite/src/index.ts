@@ -12,6 +12,7 @@ import type {
   DeleteDocument,
   InvitationRecord,
   IdentityKey,
+  ManagedWorkspace,
   PublishDocument,
   RateLimitRequest,
   SaveDocument,
@@ -456,15 +457,21 @@ export function createSqliteStorage(db: DatabaseSync): WorkspaceStorage {
   db.exec('PRAGMA foreign_keys = ON');
   db.exec('PRAGMA busy_timeout = 5000');
 
+  let transactionDepth = 0;
   const transaction = <T>(run: () => T): T => {
-    db.exec('BEGIN IMMEDIATE');
+    const savepoint = `nested_${transactionDepth}`;
+    const nested = transactionDepth > 0;
+    db.exec(nested ? `SAVEPOINT ${savepoint}` : 'BEGIN IMMEDIATE');
+    transactionDepth++;
     try {
       const result = run();
-      db.exec('COMMIT');
+      db.exec(nested ? `RELEASE SAVEPOINT ${savepoint}` : 'COMMIT');
       return result;
     } catch (error) {
-      db.exec('ROLLBACK');
+      db.exec(nested ? `ROLLBACK TO SAVEPOINT ${savepoint}; RELEASE SAVEPOINT ${savepoint}` : 'ROLLBACK');
       throw error;
+    } finally {
+      transactionDepth--;
     }
   };
 
@@ -549,6 +556,43 @@ export function createSqliteStorage(db: DatabaseSync): WorkspaceStorage {
     },
     getWorkspace,
     getMembership,
+    listWorkspaces(actor) {
+      return db.prepare(`
+        SELECT w.id, w.name, w.description, m.role FROM workspaces w
+        JOIN memberships m ON m.workspace_id = w.id
+        WHERE m.issuer = ? AND m.subject = ? AND m.active = 1 ORDER BY w.name, w.id
+      `).all(actor.issuer, actor.subject).map((row): ManagedWorkspace => {
+        const role = rowString(row, 'role');
+        if (role !== 'owner' && role !== 'admin' && role !== 'editor' && role !== 'member') {
+          throw new Error('Stored workspace role is invalid.');
+        }
+        return { id: rowString(row, 'id'), name: rowString(row, 'name'),
+          description: rowString(row, 'description'), role };
+      });
+    },
+    listWorkspaceDocuments(workspaceId, actor) {
+      return transaction(() => {
+        if (!actorHasMembership(db, workspaceId, actor, ['owner', 'admin', 'editor', 'member'])) {
+          throw new AuthorizationError();
+        }
+        return db.prepare('SELECT id FROM documents WHERE workspace_id = ? AND deleted_at IS NULL ORDER BY id')
+          .all(workspaceId).flatMap((row) => {
+            const document = this.getReadableDocument(workspaceId, rowString(row, 'id'), actor, 'draft');
+            return document ? [document] : [];
+          });
+      });
+    },
+    importDocuments(workspaceId, actor, documents) {
+      return transaction(() => {
+        if (!actorHasMembership(db, workspaceId, actor, ['owner', 'admin', 'editor'])) {
+          throw new AuthorizationError();
+        }
+        return documents.map((content) => this.saveDocument({
+          workspaceId, actor, documentId: randomUUID(), mutationId: randomUUID(),
+          expectedRevision: null, content,
+        }));
+      });
+    },
     setDirectoryListed(workspaceId, actor, listed) {
       const createdAt = timestamp();
       transaction(() => {

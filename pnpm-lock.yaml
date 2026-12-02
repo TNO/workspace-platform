@@ -35,6 +35,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@hono/node-server':
+        specifier: ^1.19.0
+        version: 1.19.19(hono@4.13.23)
       '@workspace-platform/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -44,6 +47,9 @@ importers:
       '@workspace-platform/storage-contract':
         specifier: workspace:*
         version: link:../../packages/storage-contract
+      '@workspace-platform/storage-sqlite':
+        specifier: workspace:*
+        version: link:../../packages/storage-sqlite
       hono:
         specifier: ^4.11.3
         version: 4.13.23
@@ -69,6 +75,28 @@ importers:
       mithril-materialized:
         specifier: ^4.0.0
         version: 4.1.4
+    devDependencies:
+      '@types/mithril':
+        specifier: ^2.2.2
+        version: 2.2.9
+      vite:
+        specifier: ^6.4.1
+        version: 6.4.6(@types/node@22.20.7)(tsx@4.23.15)
+
+  apps/platform:
+    dependencies:
+      '@workspace-platform/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@workspace-platform/oidc-client':
+        specifier: workspace:*
+        version: link:../../packages/oidc-client
+      '@workspace-platform/storage-contract':
+        specifier: workspace:*
+        version: link:../../packages/storage-contract
+      mithril:
+        specifier: ^2.3.8
+        version: 2.3.8
     devDependencies:
       '@types/mithril':
         specifier: ^2.2.2
@@ -524,6 +552,12 @@ packages:
   '@eslint/plugin-kit@0.7.3':
     resolution: {integrity: sha512-IkO+/KEUvwbVpiURZg+P7zF74z5Jxe0UgJxVni+RtoHQ6IZieXaO02kmadomap/q+l6bc/jdPGGqTjhuZnuz1Q==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
+
+  '@hono/node-server@1.19.19':
+    resolution: {integrity: sha512-Fy9R7PACOzHU9LDpfnuzVyuVYevKQRcEG2mZhmfc+DRdmayEd3RVfa2XOt2IgGcPNgA77Yk63KBszepcMFK5Ng==}
+    engines: {node: '>=18.14.1'}
+    peerDependencies:
+      hono: ^4
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -1794,6 +1828,10 @@ snapshots:
     dependencies:
       '@eslint/core': 1.2.1
       levn: 0.4.1
+
+  '@hono/node-server@1.19.19(hono@4.13.23)':
+    dependencies:
+      hono: 4.13.23
 
   '@humanfs/core@0.19.2':
     dependencies:
