@@ -1,6 +1,6 @@
 # 0019 Scenario Spark integration
 
-Status: open
+Status: blocked
 Priority: medium
 Subsystem: consumer
 Depends on: 0002, 0016
@@ -20,4 +20,4 @@ Adopt the same browser SDK in Scenario Spark after PAX validates the consumer in
 - Scenario Spark is the second consumer. Do not add inter-instance federation or shared user accounts.
 
 ## Agent Notes
-- Not started.
+- Blocked on 0016: PAX has not validated the consumer integration approach, and its repository is not configured in this workspace.

@@ -1,11 +1,11 @@
 # 0003 Storage contract and SQLite
 
-Status: open
+Status: done
 Priority: high
 Subsystem: storage
 Depends on: 0002
 Owner: unassigned
-Agent: unassigned
+Agent: Copilot
 
 ## Context
 Establish portable persistence semantics and a dependable SQLite implementation before adding identity, authorization, or provider-specific databases.
@@ -22,4 +22,5 @@ Establish portable persistence semantics and a dependable SQLite implementation 
 - Keep the dialect-neutral storage contract provider-independent; D1 and PostgreSQL work can follow in parallel.
 
 ## Agent Notes
-- Not started.
+- 2026-12-02: Implemented the provider-independent persistence contract and Node SQLite provider. The schema stores issuer/subject identities, workspace metadata and opaque JSON content, document revisions, same-document publication pointers, audit entries, and idempotency receipts.
+- Validation: migration from schema 1 to 2 preserves workspace data; tests cover fresh schema, CAS conflict and rollback of its audit entry, concurrent writers from two SQLite connections, and cross-document publication pointer rejection. SQLite uses Node's built-in `node:sqlite` (experimental in current Node), so the documented minimum is Node 22.5+; no provider resources were provisioned.

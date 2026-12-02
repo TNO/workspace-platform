@@ -1,0 +1,227 @@
+import type { JsonValue } from '@workspace-platform/contracts';
+
+export interface IdentityKey {
+  issuer: string;
+  subject: string;
+}
+
+export type WorkspaceRole = 'owner' | 'admin' | 'editor' | 'member';
+
+export interface WorkspaceMembership {
+  workspaceId: string;
+  identity: IdentityKey;
+  role: WorkspaceRole;
+  active: boolean;
+}
+
+export interface SetWorkspaceMembership {
+  workspaceId: string;
+  actor: IdentityKey;
+  member: IdentityKey;
+  role: WorkspaceRole | null;
+}
+
+export interface CreateInvitation {
+  id: string;
+  workspaceId: string;
+  actor: IdentityKey;
+  email: string;
+  role: Exclude<WorkspaceRole, 'owner'>;
+  token: string;
+  expiresAt?: string;
+  createdAt?: string;
+}
+
+export interface InvitationRecord {
+  id: string;
+  workspaceId: string;
+  role: Exclude<WorkspaceRole, 'owner'>;
+  expiresAt: string;
+  acceptedAt: string | null;
+}
+
+export interface RateLimitRequest {
+  workspaceId: string;
+  actor: IdentityKey;
+  action: string;
+  limit: number;
+  windowMs: number;
+  attemptedAt?: string;
+}
+
+export interface RateLimitResult {
+  allowed: boolean;
+  remaining: number;
+  resetsAt: string;
+}
+
+export interface AcceptInvitation {
+  invitationId: string;
+  actor: IdentityKey;
+  verifiedEmail: string;
+  token: string;
+  acceptedAt?: string;
+}
+
+export interface WorkspaceRecord {
+  id: string;
+  name: string;
+  description: string;
+  owner: IdentityKey;
+  version: number;
+  content: JsonValue;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateWorkspace {
+  id: string;
+  name: string;
+  description?: string;
+  owner: IdentityKey;
+  content?: JsonValue;
+  createdAt?: string;
+}
+
+export interface SaveWorkspaceContent {
+  id: string;
+  actor: IdentityKey;
+  expectedVersion: number;
+  content: JsonValue;
+  updatedAt?: string;
+}
+
+export interface DocumentRecord {
+  id: string;
+  workspaceId: string;
+  revision: number;
+  content: JsonValue;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveDocument {
+  workspaceId: string;
+  documentId: string;
+  actor: IdentityKey;
+  mutationId: string;
+  expectedRevision: number | null;
+  content: JsonValue;
+  updatedAt?: string;
+}
+
+export interface GrantDocumentAccess {
+  workspaceId: string;
+  documentId: string;
+  actor: IdentityKey;
+  grantee: IdentityKey;
+  permission: 'read' | 'edit';
+  granted: boolean;
+}
+
+export interface PublishDocument {
+  workspaceId: string;
+  documentId: string;
+  actor: IdentityKey;
+  revision: number | null;
+  updatedAt?: string;
+}
+
+export interface DeleteDocument {
+  workspaceId: string;
+  documentId: string;
+  actor: IdentityKey;
+  mutationId: string;
+  expectedRevision: number;
+  deletedAt?: string;
+}
+
+export interface WorkspaceChange {
+  changeId: number;
+  workspaceId: string;
+  documentId: string | null;
+  revision: number | null;
+  kind: 'document' | 'published' | 'access' | 'deleted';
+  createdAt: string;
+}
+
+export interface WorkspaceSnapshot {
+  watermark: number;
+  documents: DocumentRecord[];
+}
+
+export interface AuditEntry {
+  id: string;
+  workspaceId: string;
+  actor: IdentityKey;
+  action: string;
+  entityId: string;
+  outcome: string;
+  createdAt: string;
+}
+
+export interface WorkspaceStorage {
+  migrate(targetVersion?: number): void;
+  schemaVersion(): number;
+  createWorkspace(input: CreateWorkspace): WorkspaceRecord;
+  getWorkspace(id: string): WorkspaceRecord | null;
+  getMembership(workspaceId: string, identity: IdentityKey): WorkspaceMembership | null;
+  setMembership(input: SetWorkspaceMembership): WorkspaceMembership | null;
+  createInvitation(input: CreateInvitation): InvitationRecord;
+  getInvitation(id: string): InvitationRecord | null;
+  acceptInvitation(input: AcceptInvitation): WorkspaceMembership;
+  consumeRateLimit(input: RateLimitRequest): RateLimitResult;
+  saveWorkspaceContent(input: SaveWorkspaceContent): WorkspaceRecord;
+  saveDocument(input: SaveDocument): DocumentRecord;
+  getDocument(workspaceId: string, documentId: string): DocumentRecord | null;
+  getReadableDocument(
+    workspaceId: string,
+    documentId: string,
+    actor: IdentityKey,
+    visibility: 'draft' | 'published',
+  ): DocumentRecord | null;
+  getPublishedRevisionDocument(
+    workspaceId: string,
+    documentId: string,
+    revision: number,
+    actor: IdentityKey,
+  ): DocumentRecord | null;
+  grantDocumentAccess(input: GrantDocumentAccess): void;
+  publishDocument(input: PublishDocument): void;
+  deleteDocument(input: DeleteDocument): void;
+  changeWatermark(workspaceId: string): number;
+  getPublishedSnapshot(workspaceId: string, actor: IdentityKey): WorkspaceSnapshot;
+  hasVisibilityChangesAfter(workspaceId: string, after: number, through: number): boolean;
+  listChanges(workspaceId: string, after: number, through: number, limit: number): WorkspaceChange[];
+  listAudit(workspaceId: string): AuditEntry[];
+  getPublishedRevision(documentId: string): number | null;
+  close(): void;
+}
+
+export class RevisionConflictError extends Error {
+  constructor(message = 'The resource has changed since it was read.') {
+    super(message);
+    this.name = 'RevisionConflictError';
+  }
+}
+
+export class MutationReplayError extends Error {
+  constructor() {
+    super('A mutation ID cannot be reused with a different payload.');
+    this.name = 'MutationReplayError';
+  }
+}
+
+export class AuthorizationError extends Error {
+  constructor() {
+    super('The actor is not authorized to perform this operation.');
+    this.name = 'AuthorizationError';
+  }
+}
+
+export class InvitationRejectedError extends Error {
+  constructor() {
+    super('The invitation is invalid, expired, or already used.');
+    this.name = 'InvitationRejectedError';
+  }
+}

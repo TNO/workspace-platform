@@ -1,6 +1,6 @@
 # 0020 Government readiness
 
-Status: open
+Status: blocked
 Priority: high
 Subsystem: governance
 Depends on: 0013, 0014, 0015, 0018, 0019
@@ -21,4 +21,4 @@ Assess whether a separately operated framework instance can be used in a governm
 - Government candidate uses same Vite UI with Hono Node container and SQLite/PostgreSQL on approved infrastructure; no provider is assumed.
 
 ## Agent Notes
-- Not started.
+- Blocked on 0013, 0014, 0018, and 0019, plus authorized owner input for data classification, legal roles, contracts, hosting approvals, and residual-risk acceptance. No compliance or approval claims are made.

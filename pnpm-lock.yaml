@@ -17,6 +17,9 @@ importers:
       globals:
         specifier: ^16.5.0
         version: 16.5.0
+      hono:
+        specifier: ^4.11.3
+        version: 4.13.23
       tsx:
         specifier: ^4.21.0
         version: 4.23.15
@@ -29,6 +32,15 @@ importers:
 
   apps/api:
     dependencies:
+      '@workspace-platform/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@workspace-platform/identity':
+        specifier: workspace:*
+        version: link:../../packages/identity
+      '@workspace-platform/storage-contract':
+        specifier: workspace:*
+        version: link:../../packages/storage-contract
       hono:
         specifier: ^4.11.3
         version: 4.13.23
@@ -42,6 +54,12 @@ importers:
 
   apps/demo:
     dependencies:
+      '@workspace-platform/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@workspace-platform/local':
+        specifier: workspace:*
+        version: link:../../packages/local
       mithril:
         specifier: ^2.3.8
         version: 2.3.8
@@ -55,6 +73,37 @@ importers:
       vite:
         specifier: ^6.4.1
         version: 6.4.6(@types/node@22.20.7)(tsx@4.23.15)
+
+  packages/contracts: {}
+
+  packages/identity:
+    dependencies:
+      jose:
+        specifier: ^6.1.3
+        version: 6.2.19
+
+  packages/local:
+    dependencies:
+      '@workspace-platform/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
+  packages/oidc-client: {}
+
+  packages/storage-contract:
+    dependencies:
+      '@workspace-platform/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
+  packages/storage-sqlite:
+    dependencies:
+      '@workspace-platform/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@workspace-platform/storage-contract':
+        specifier: workspace:*
+        version: link:../storage-contract
 
 packages:
 
@@ -831,6 +880,9 @@ packages:
 
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
+
+  jose@6.2.19:
+    resolution: {integrity: sha512-NnThKzdK4dJTUQOBoMB0bF3Xmw4EtbFTo4xzeLaoBwcuOdBVDQcKB3/86DUTWjVMXkZOdaqZVo2OU6DllhS+9Q==}
 
   json-schema-traverse@0.4.1:
     resolution: {integrity: sha512-xbbCH5dCYU5T8LcEhhuh7HJ88HXuW3qsI3Y0zOZFKfZEHcpWiHU/Jxzk629Brsab/mMiHQti9wMP+845RPe3Vg==}
@@ -1662,6 +1714,8 @@ snapshots:
       is-extglob: 2.1.1
 
   isexe@2.0.0: {}
+
+  jose@6.2.19: {}
 
   json-schema-traverse@0.4.1: {}
 

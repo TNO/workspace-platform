@@ -1,6 +1,6 @@
 # 0007 Drafts and publication
 
-Status: open
+Status: blocked
 Priority: high
 Subsystem: sharing
 Depends on: 0005, 0006
@@ -22,4 +22,4 @@ Separate private editing from immutable, owner-approved publication and sharing.
 - Received dependencies are read-only; publication does not grant broad workspace access.
 
 ## Agent Notes
-- Not started.
+- 2026-12-02: Generic draft privacy, immutable revisions, admin-approved publication/withdrawal, and transactional publication audit are implemented in the SQLite provider and API. The remaining PAX taxonomy dependency validation is blocked because the PAX repository/domain schema is not configured in this workspace; the framework intentionally does not infer consumer-specific taxonomy fields from opaque JSON.

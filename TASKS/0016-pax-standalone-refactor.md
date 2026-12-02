@@ -1,6 +1,6 @@
 # 0016 PAX standalone refactor
 
-Status: open
+Status: blocked
 Priority: medium
 Subsystem: consumer
 Depends on: 0002
@@ -20,4 +20,4 @@ Adopt the shared local contract in PAX without breaking its existing public Page
 - PAX is the first real consumer. Framework generic packages must not absorb PAX-specific domain models.
 
 ## Agent Notes
-- Not started.
+- Blocked because the PAX repository and representative PAX data/schema are not configured in this workspace; migration cannot be verified without the consumer.

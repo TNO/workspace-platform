@@ -1,11 +1,11 @@
 # 0004 OIDC and identity
 
-Status: open
+Status: done
 Priority: high
 Subsystem: identity
 Depends on: 0003
 Owner: unassigned
-Agent: unassigned
+Agent: Copilot
 
 ## Context
 Add standards-based identity for managed deployments while preserving the no-auth standalone mode and avoiding local password storage.
@@ -21,4 +21,4 @@ Add standards-based identity for managed deployments while preserving the no-aut
 - Do not provision tenants, register production clients, or assert EU-only processing. Tenant, MFA, and approved IdP remain decisions for the owner.
 
 ## Agent Notes
-- Not started.
+- 2026-12-02: Implemented bounded RS256/JWKS access-token verification, Auth0 EU and Keycloak fixtures, in-memory browser PKCE client, and opt-in Hono bearer middleware. Tenant and production client provisioning remain excluded.

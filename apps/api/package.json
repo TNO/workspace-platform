@@ -8,6 +8,9 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@workspace-platform/contracts": "workspace:*",
+    "@workspace-platform/identity": "workspace:*",
+    "@workspace-platform/storage-contract": "workspace:*",
     "hono": "^4.11.3"
   },
   "devDependencies": {

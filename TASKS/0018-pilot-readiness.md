@@ -1,6 +1,6 @@
 # 0018 Pilot readiness
 
-Status: open
+Status: blocked
 Priority: high
 Subsystem: deployment
 Depends on: 0011, 0013, 0015, 0017
@@ -21,4 +21,4 @@ Prepare (but do not autonomously deploy) an isolated Pilot profile for a single 
 - No paid resources or deployment without approval; no production state is created by task completion alone.
 
 ## Agent Notes
-- Not started.
+- Blocked on 0011, 0013, and 0017. The task also requires written hosting, security, privacy, and residual-risk approvals; no deployment or real data is authorized.

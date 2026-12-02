@@ -1,6 +1,6 @@
 # 0010 Admin SPA and client UI
 
-Status: open
+Status: blocked
 Priority: medium
 Subsystem: frontend
 Depends on: 0005, 0007, 0008
@@ -20,4 +20,4 @@ Provide a dedicated, accessible administration experience for managed instances 
 - Managed route layout is domain SPA at `/`, admin at `/admin/`, and API at `/api/v1/`; static/navigation fallback is explicit and unknown API paths return JSON 404.
 
 ## Agent Notes
-- Not started.
+- Blocked on 0007 and 0008: the required publication policy and in-instance sharing workflows are not complete.

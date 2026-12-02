@@ -1,6 +1,6 @@
 # 0008 In-instance federation
 
-Status: open
+Status: blocked
 Priority: medium
 Subsystem: federation
 Depends on: 0005, 0007
@@ -21,4 +21,4 @@ Allow explicit discovery and sharing between workspaces within a single independ
 - No inter-instance federation or live cross-workspace editing/contributions.
 
 ## Agent Notes
-- Not started.
+- Blocked until 0007 is complete. Its PAX taxonomy authorization/classification validation remains unresolved because the PAX consumer schema is not configured in this workspace.

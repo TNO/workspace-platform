@@ -1,6 +1,6 @@
 # 0014 Migration and exit
 
-Status: open
+Status: blocked
 Priority: medium
 Subsystem: migration
 Depends on: 0003, 0006, 0013
@@ -21,4 +21,4 @@ Support auditable migration and exit between providers without exporting credent
 - Distinguish user-authorized export from operator migration; live inter-instance federation is out of scope.
 
 ## Agent Notes
-- Not started.
+- Blocked on 0013, whose retention, legal-hold, and privacy policy decisions are unresolved.

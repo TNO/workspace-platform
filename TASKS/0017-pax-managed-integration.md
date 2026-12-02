@@ -1,6 +1,6 @@
 # 0017 PAX managed integration
 
-Status: open
+Status: blocked
 Priority: medium
 Subsystem: consumer
 Depends on: 0004, 0005, 0006, 0007, 0008, 0011
@@ -20,4 +20,4 @@ Add an opt-in managed mode for PAX while retaining its standalone editor and loc
 - No automatic LLM, analytics, or third-party transmission. Managed mode is for synthetic/non-sensitive Pilot data only until approved.
 
 ## Agent Notes
-- Not started.
+- Blocked on 0007, 0008, and 0011, and because the PAX consumer repository/schema is not configured in this workspace.

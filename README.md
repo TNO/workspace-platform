@@ -10,7 +10,7 @@ The framework preserves standalone public GitHub Pages and offline consumers. St
 
 ## Development
 
-Requirements: Node.js 22+ and pnpm 10+.
+Requirements: Node.js 22.5+ and pnpm 10+.
 
 ```sh
 pnpm install
@@ -20,7 +20,30 @@ pnpm test
 pnpm build
 ```
 
-The demo is a minimal local scaffold, not a production-ready service. No deployment, identity tenant, paid resource, or package publication is configured by this repository.
+The demo runs without an API: it imports and exports versioned workspace JSON in browser storage, retains backups before replacement or reset, and can accept consumer-supplied import adapters. Its crime-script adapter preserves the complete `schemaVersion: 3` model as opaque workspace content without adding crime-script types to the framework contract. No deployment, identity tenant, paid resource, or package publication is configured by this repository.
+
+The local JSON envelope is intentionally small; `content` is opaque to the framework and may contain a crime-script model, morphological boxes, or another consumer-owned collection:
+
+```json
+{
+  "schemaVersion": 1,
+  "workspaces": [
+    {
+      "id": "research",
+      "name": "Research",
+      "description": "Optional workspace description",
+      "version": 1,
+      "content": { "items": [] }
+    }
+  ]
+}
+```
+
+## Managed API foundation
+
+The API exposes an injectable Hono router via `createWorkspaceApi({ storage, verifier, cursorSecret })`; this repository does not configure an HTTP listener, identity tenant, or deployment. Configure the OIDC verifier with a trusted issuer, audience, and HTTPS JWKS URL. The cursor secret must be at least 32 bytes and is deployment-managed; rotating it invalidates existing sync cursors.
+
+The managed routes cover workspace creation and metadata, membership/invitation management, document saves and deletion, publication, and snapshot/delta sync under `/api/v1/`. Document writes use per-document revisions and mutation IDs; access is rechecked in the SQLite transaction. Invitation secrets are returned only on creation, stored as hashes, and never written to audit entries. The standalone demo continues to use browser storage without these routes.
 
 ## Decisions and security
 

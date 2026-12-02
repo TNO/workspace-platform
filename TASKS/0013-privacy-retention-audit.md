@@ -1,6 +1,6 @@
 # 0013 Privacy, retention, and audit
 
-Status: open
+Status: blocked
 Priority: high
 Subsystem: privacy
 Depends on: 0003, 0005, 0006
@@ -21,4 +21,4 @@ Implement privacy operations, retention controls, and useful audit records while
 - Retention period, GDPR/legal roles, and organizational policy mapping remain open decisions; do not invent official data classifications or claim legal compliance.
 
 ## Agent Notes
-- Not started.
+- Blocked pending authorized decisions on retention duration, legal-hold policy, GDPR/legal roles, and organizational policy mapping. These are explicitly left open in the task and must not be inferred by implementation.
