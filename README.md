@@ -110,9 +110,14 @@ the Auth0 tenant's user directory.
 
 Configure platform administrators explicitly in ignored server-side `.env`:
 `PLATFORM_ADMIN_SUBJECTS=["your-auth0-account-id"]`. IDs are matched with the
-configured OIDC issuer; browser claims cannot assign this role. Restart the API
-after changing it. Configuration changes are recorded as deployment operations
-in `administration_configuration_audit`; membership changes retain their
+configured OIDC issuer; browser claims cannot assign this role. Stop the API and
+apply bootstrap or changes explicitly with
+`pnpm dev:api --apply-administration-configuration` from an authorized
+operating-system account. The command records that OS account, action, outcome,
+configuration and time in `administration_configuration_audit`; ordinary
+`pnpm dev:api` restarts accept only previously audited configuration. OS-account
+attribution identifies the executing operator/service account, not a browser user.
+Membership changes retain their
 authenticated actor in the workspace audit. The first visitor is never promoted.
 With `WORKSPACE_CREATION_POLICY=platform-admin`, only these administrators can
 create workspaces. Without it, the localhost development behavior is preserved.
@@ -121,7 +126,8 @@ Consumers such as PAX can link to `/admin/?workspace=<encoded-workspace-id>`
 on their instance's platform hostname. Sign-in returns to that workspace's
 administration view, and authorization is rechecked by the API. `/account/`
 shows the signed-in user's account details and workspace roles. No access token
-is passed in a navigation URL.
+is passed in a navigation URL. Internal navigation and browser back/forward
+preserve the in-memory signed-in session; a full page reload still requires sign-in.
 
 Display names are editable instance profiles, not authorization identifiers.
 Verified email is shown only when supplied by the verified access-token principal.

@@ -39,7 +39,7 @@ import {
 
 export { AuthorizationError, InvitationRejectedError, MutationReplayError, RevisionConflictError };
 
-const LATEST_SCHEMA_VERSION = 8;
+const LATEST_SCHEMA_VERSION = 9;
 
 const migrations = [
   {
@@ -265,6 +265,14 @@ const migrations = [
         workspace_creation TEXT NOT NULL CHECK (workspace_creation IN ('authenticated', 'platform-admin')),
         created_at TEXT NOT NULL
       );
+    `,
+  },
+  {
+    version: 9,
+    sql: `
+      ALTER TABLE administration_configuration_audit ADD COLUMN operator TEXT NOT NULL DEFAULT 'not-recorded';
+      ALTER TABLE administration_configuration_audit ADD COLUMN action TEXT NOT NULL DEFAULT 'not-recorded';
+      ALTER TABLE administration_configuration_audit ADD COLUMN outcome TEXT NOT NULL DEFAULT 'not-recorded';
     `,
   },
 ] as const;
@@ -583,14 +591,21 @@ export function createSqliteStorage(db: DatabaseSync): WorkspaceStorage {
       return row?.version == null ? 0 : rowNumber(row, 'version');
     },
     getUser,
-    recordAdministrationConfiguration(administrators, workspaceCreation, recordedAt) {
+    recordAdministrationConfiguration(administrators, workspaceCreation, recordedAt, operator) {
       transaction(() => {
         const configuration = JSON.stringify(administrators);
-        const previous = db.prepare('SELECT administrators_json, workspace_creation FROM administration_configuration_audit ORDER BY id DESC LIMIT 1').get();
-        if (previous?.administrators_json === configuration && previous.workspace_creation === workspaceCreation) return;
+        const previous = db.prepare('SELECT administrators_json, workspace_creation, operator FROM administration_configuration_audit ORDER BY id DESC LIMIT 1').get();
+        if (!previous && !administrators.length && workspaceCreation === 'authenticated') return;
+        if (previous?.administrators_json === configuration && previous.workspace_creation === workspaceCreation
+          && previous.operator !== 'not-recorded') return;
+        if (!operator?.trim()) {
+          throw new Error('Administration configuration requires an audited operator command. Run pnpm dev:api --apply-administration-configuration from an authorized operating-system account.');
+        }
         db.prepare(`INSERT INTO administration_configuration_audit
-          (source, administrators_json, workspace_creation, created_at) VALUES ('deployment-configuration', ?, ?, ?)`)
-          .run(configuration, workspaceCreation, recordedAt);
+          (source, administrators_json, workspace_creation, created_at, operator, action, outcome)
+          VALUES ('deployment-configuration', ?, ?, ?, ?, ?, 'success')`)
+          .run(configuration, workspaceCreation, recordedAt, operator,
+            previous ? 'administration.configure' : 'administration.bootstrap');
       });
     },
     registerUser(actor, seenAt, verifiedEmail) {

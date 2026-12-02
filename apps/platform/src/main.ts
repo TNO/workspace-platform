@@ -279,6 +279,13 @@ function returnDestination(value: string): string {
   return `${destination.pathname}${destination.search}`;
 }
 
+function routeLink(event: MouseEvent): void {
+  if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  if (!(event.currentTarget instanceof HTMLAnchorElement)) return;
+  event.preventDefault();
+  if (!busy) m.route.set(returnDestination(event.currentTarget.href));
+}
+
 async function startLogin(): Promise<void> {
   sessionStorage.setItem('platform:return', returnDestination(`${location.pathname}${location.search}`));
   if (!client) throw new Error('Authentication configuration is incomplete. Restart the API with valid Auth0 settings.');
@@ -307,12 +314,12 @@ function accountMenu() {
       session ? [
         m('p.account-name', session.profile.displayName || session.profile.verifiedEmail || 'Signed in'),
         session.platformAdministrator ? m('p', 'Platform administrator') : null,
-        m(FlatButton, { href: '/account/', label: 'Account details', onclick: () => mayLeave() }),
+        m(FlatButton, { href: '/account/', label: 'Account details', onclick: routeLink }),
         m(FlatButton, { label: 'Refresh account and roles', disabled: busy, onclick: () => void run(refreshRoles) }),
-        session.canAdminister ? m(FlatButton, { href: '/admin/', label: 'Administration', onclick: () => mayLeave() }) : null,
+        session.canAdminister ? m(FlatButton, { href: '/admin/', label: 'Administration', onclick: routeLink }) : null,
         m('h3', 'Your workspaces'),
         session.workspaces.length ? m('ul.account-workspaces', session.workspaces.map(item => m('li', { key: item.id }, [
-          m('a', { href: `/app/?workspace=${encodeURIComponent(item.id)}`, onclick: () => mayLeave() }, item.name),
+          m('a', { href: `/app/?workspace=${encodeURIComponent(item.id)}`, onclick: routeLink }, item.name),
           m('small', item.role === 'owner' ? 'Owner / manager' : item.role),
         ]))) : m('p', 'No assigned workspaces.'),
       ] : m(Button, { label: 'Log in via Auth0', disabled: busy, onclick: () => void run(startLogin) }),
@@ -346,7 +353,7 @@ function accountPage() {
     ]),
     m('h3', 'Workspaces and roles'),
     session.workspaces.length ? m('ul.workspace-list', session.workspaces.map(item => m('li', { key: item.id }, [
-      m('a', { href: `/app/?workspace=${encodeURIComponent(item.id)}`, onclick: () => mayLeave() }, item.name),
+      m('a', { href: `/app/?workspace=${encodeURIComponent(item.id)}`, onclick: routeLink }, item.name),
       m('span', ` / ${item.role === 'owner' ? 'Owner / manager' : item.role}`),
     ]))) : m('p', 'No workspace memberships yet. Ask a workspace manager to add this account.'),
   ]);
@@ -364,9 +371,9 @@ const App: m.Component = {
         : consumer ? 'A generic managed document app. PAX and Spark keep their own GUIs and document formats.'
         : 'Create a workspace, import JSON, and manage explicit access.'),
       m('nav.actions', { 'aria-label': 'Applications' }, [
-        m(FlatButton, { href: '/', label: 'Platform', onclick: () => mayLeave() }),
-        m(FlatButton, { href: '/app/', label: 'Open generic app', onclick: () => mayLeave() }),
-        session?.canAdminister ? m(FlatButton, { href: '/admin/', label: 'Administration', onclick: () => mayLeave() }) : null,
+        m(FlatButton, { href: '/', label: 'Platform', onclick: routeLink }),
+        m(FlatButton, { href: '/app/', label: 'Open generic app', onclick: routeLink }),
+        session?.canAdminister ? m(FlatButton, { href: '/admin/', label: 'Administration', onclick: routeLink }) : null,
       ]),
     ]),
     m('p', { role: 'status', 'aria-live': 'polite' }, busy ? 'Working...' : message),
@@ -380,13 +387,14 @@ const App: m.Component = {
         m('h2', 'Sign in to your instance'),
         m('p', 'Auth0 handles authentication. Workspace roles come from this instance, not from browser claims.'),
         m(Button, { label: 'Log in via Auth0', disabled: busy, onclick: () => void run(startLogin) }),
-      ]) : administration ? session.canAdminister ? m(Administration, {
+      ]) : administration ? session.canAdminister ? m('div', m(Administration, {
+        key: currentRoute,
         api, run, refreshRoles, notify: (value: string) => { message = value; }, busy,
         actor: session, platformAdministrator: session.platformAdministrator, canCreateWorkspace: session.canCreateWorkspace,
-      }) : m('section.card', [
+      })) : m('section.card', [
         m('h2', 'Administration access required'),
         m('p', 'Only platform administrators and workspace owners/admins can use this area. Ask a manager to assign the appropriate role.'),
-        m(FlatButton, { href: '/account/', label: 'View my account and roles' }),
+        m(FlatButton, { href: '/account/', label: 'View my account and roles', onclick: routeLink }),
       ]) : accountView ? accountPage() : [
         m('section.card', [
           m('h2', 'Your workspace roles'),
@@ -503,11 +511,46 @@ const App: m.Component = {
 
 const root = document.getElementById('app');
 if (!root) throw new Error('Platform mount point is missing.');
-m.mount(root, App);
+let currentRoute = location.pathname + location.search;
+const route: m.RouteResolver = {
+  onmatch: async (_args, path) => {
+    if (path !== currentRoute && (busy || !mayLeave())) {
+      m.route.set(currentRoute, {}, { replace: true });
+      return m.route.SKIP;
+    }
+    const destination = new URL(path, location.origin);
+    const nextAdministration = destination.pathname === '/admin/';
+    const nextAccountView = destination.pathname === '/account/';
+    if (path !== currentRoute && session) {
+      text = savedText; latest = undefined;
+      await run(async () => {
+        await refreshRoles();
+        if (nextAdministration || nextAccountView) return;
+        const workspaceId = destination.searchParams.get('workspace');
+        if (workspaceId) {
+          const next = session?.workspaces.find(item => item.id === workspaceId);
+          workspace = undefined; documents = []; selected = undefined; text = savedText = '';
+          if (!next) throw new Error('You are not assigned to this workspace. Ask its manager for access.');
+          await loadWorkspace(next);
+        } else if (workspace) await refreshWorkspace();
+      });
+    }
+    currentRoute = path;
+    consumer = destination.pathname === '/app/';
+    administration = nextAdministration;
+    accountView = nextAccountView;
+    const menu = document.querySelector('details.account-menu');
+    if (menu instanceof HTMLDetailsElement) menu.open = false;
+    return App;
+  },
+};
+m.route.prefix = '';
+m.route(root, '/', { '/': route, '/app/': route, '/admin/': route, '/account/': route, '/callback': App });
 window.addEventListener('beforeunload', (event) => {
   if (unsaved()) { event.preventDefault(); event.returnValue = ''; }
 });
 
+let signedInDestination: string | undefined;
 void run(async () => {
   const response = await fetch('/api/v1/config');
   if (!response.ok) throw new Error('Could not load configuration. Start the API with pnpm dev:api.');
@@ -525,20 +568,15 @@ void run(async () => {
     await client.completeAuthorization(window.location.href);
     const destination = returnDestination(sessionStorage.getItem('platform:return') ?? '/');
     sessionStorage.removeItem('platform:return');
-    history.replaceState(null, '', destination);
-    consumer = window.location.pathname.startsWith('/app');
-    administration = window.location.pathname.startsWith('/admin');
-    accountView = window.location.pathname.startsWith('/account');
     await refreshRoles();
-    const workspaceId = new URLSearchParams(window.location.search).get('workspace');
-    if (workspaceId && !administration && !accountView) {
-      const next = session?.workspaces.find(item => item.id === workspaceId);
-      if (!next) throw new Error('You are not assigned to this workspace. Ask its manager for access.');
-      await loadWorkspace(next);
-    }
+    signedInDestination = destination;
   }
+}).then(() => {
+  if (signedInDestination) m.route.set(signedInDestination, {}, { replace: true });
 });
-window.setInterval(() => { void checkAccess(); void updatePresence(); }, 20_000);
+window.setInterval(() => {
+  if (!administration && !accountView) { void checkAccess(); void updatePresence(); }
+}, 20_000);
 window.addEventListener('click', event => {
   const menu = document.querySelector('details.account-menu');
   if (menu instanceof HTMLDetailsElement && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;

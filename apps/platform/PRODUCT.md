@@ -27,6 +27,7 @@ This functional test surface uses mithril-materialized controls and a restrained
 layout. Light, dark, and system themes are available, and the theme preference
 persists locally. A top-right avatar account menu provides account details,
 workspace roles, theme preferences and authorized administration navigation.
+Internal navigation retains the in-memory authenticated session.
 The `/admin/` area uses searchable paginated tables and a workspace-member
 management view. Platform administrators have instance-wide metadata scope;
 workspace administrators have only their managed-workspace scope.

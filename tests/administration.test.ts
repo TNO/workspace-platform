@@ -4,6 +4,43 @@ import { test } from 'node:test';
 import { createWorkspaceApi } from '../apps/api/src/workspaces.js';
 import { createSqliteStorage } from '../packages/storage-sqlite/src/index.js';
 
+test('administration configuration requires an attributable operator and audits accepted changes', () => {
+  const db = new DatabaseSync(':memory:');
+  const storage = createSqliteStorage(db);
+  storage.migrate();
+  const admins = [{ issuer: 'https://tenant.example.test/', subject: 'platform' }];
+  const time = '2026-12-02T12:00:00.000Z';
+  storage.recordAdministrationConfiguration([], 'authenticated', time);
+  assert.throws(() => storage.recordAdministrationConfiguration(admins, 'authenticated', time), /audited operator command/);
+  storage.recordAdministrationConfiguration(admins, 'authenticated', time, 'os-uid:test');
+  storage.recordAdministrationConfiguration(admins, 'authenticated', time);
+  assert.throws(() => storage.recordAdministrationConfiguration(admins, 'platform-admin', time), /audited operator command/);
+  storage.recordAdministrationConfiguration(admins, 'platform-admin', time, 'os-uid:test');
+  assert.deepEqual(db.prepare('SELECT operator, action, outcome FROM administration_configuration_audit ORDER BY id').all().map(row => ({ ...row })),
+    [
+      { operator: 'os-uid:test', action: 'administration.bootstrap', outcome: 'success' },
+      { operator: 'os-uid:test', action: 'administration.configure', outcome: 'success' },
+    ]);
+  storage.close();
+});
+
+test('legacy administration configuration must be explicitly reapplied without fabricating its actor', () => {
+  const db = new DatabaseSync(':memory:');
+  const storage = createSqliteStorage(db);
+  storage.migrate(8);
+  const admins = [{ issuer: 'https://tenant.example.test/', subject: 'platform' }];
+  const time = '2026-12-02T12:00:00.000Z';
+  db.prepare(`INSERT INTO administration_configuration_audit
+    (source, administrators_json, workspace_creation, created_at) VALUES ('deployment-configuration', ?, 'authenticated', ?)`)
+    .run(JSON.stringify(admins), time);
+  storage.migrate();
+  assert.throws(() => storage.recordAdministrationConfiguration(admins, 'authenticated', time), /audited operator command/);
+  storage.recordAdministrationConfiguration(admins, 'authenticated', time, 'os-uid:test');
+  assert.deepEqual(db.prepare('SELECT operator FROM administration_configuration_audit ORDER BY id').all().map(row => row.operator),
+    ['not-recorded', 'os-uid:test']);
+  storage.close();
+});
+
 test('administration lists are scoped and do not confer private document access', async () => {
   const issuer = 'https://tenant.example.test/';
   const identities = {
@@ -26,7 +63,8 @@ test('administration lists are scoped and do not confer private document access'
     method, headers: { authorization: `Bearer ${actor}`, 'content-type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  const workspace = storage.createWorkspace({ id: 'managed', name: 'Managed', owner: identities.owner });
+  const workspace = storage.createWorkspace({ id: 'managed', name: 'Managed', owner: identities.owner,
+    content: { confidential: 'not administration metadata' } });
   storage.createWorkspace({ id: 'unrelated', name: 'Unrelated', owner: identities.other });
   storage.setMembership({ workspaceId: workspace.id, actor: identities.owner, member: identities.member, role: 'member' });
   storage.setMembership({ workspaceId: 'unrelated', actor: identities.other, member: identities.member, role: 'editor' });
@@ -71,8 +109,10 @@ test('administration lists are scoped and do not confer private document access'
   assert.equal(members.items.find(user => user.subject === 'member')?.displayName, 'Member name');
   assert.equal(members.items.find(user => user.subject === 'member')?.membershipRecordedAt,
     originalMembers.items.find(user => user.subject === 'member')?.membershipRecordedAt);
-  assert.equal((await request('/workspaces/managed/documents/private', 'platform')).status, 404);
-  assert.equal((await request('/workspaces/managed/documents/private', 'member')).status, 404);
+  const privatePath = '/workspaces/managed/documents/private?visibility=draft';
+  assert.equal((await request(privatePath, 'owner')).status, 200);
+  assert.equal((await request(privatePath, 'platform')).status, 404);
+  assert.equal((await request(privatePath, 'member')).status, 404);
   assert.equal((await request('/admin/workspaces/managed/members', 'platform', 'PUT', {
     issuer, subject: 'owner', role: null,
   })).status, 403);

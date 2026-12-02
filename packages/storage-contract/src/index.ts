@@ -253,7 +253,7 @@ export interface WorkspaceStorage {
   registerUser(actor: IdentityKey, seenAt: string, verifiedEmail?: string): UserRecord;
   getUser(actor: IdentityKey): UserRecord | null;
   updateDisplayName(actor: IdentityKey, displayName: string, updatedAt: string): UserRecord;
-  recordAdministrationConfiguration(administrators: IdentityKey[], workspaceCreation: 'authenticated' | 'platform-admin', recordedAt: string): void;
+  recordAdministrationConfiguration(administrators: IdentityKey[], workspaceCreation: 'authenticated' | 'platform-admin', recordedAt: string, operator?: string): void;
   listAdministrativeWorkspaces(scope: AdministrationScope, query: AdministrationQuery): AdministrationPage<AdministrativeWorkspace>;
   listAdministrativeUsers(scope: AdministrationScope, query: AdministrationQuery): AdministrationPage<AdministrativeUser>;
   listAdministrativeMembers(workspaceId: string, scope: AdministrationScope, query: AdministrationQuery): AdministrationPage<AdministrativeMember>;

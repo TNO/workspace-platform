@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { userInfo } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { serve } from '@hono/node-server';
 import { createAccessTokenVerifier, InvalidAccessTokenError } from '@workspace-platform/identity';
@@ -31,7 +32,12 @@ const databasePath = resolve(process.env.DATABASE_PATH ?? '.local/workspaces.sql
 mkdirSync(dirname(databasePath), { recursive: true });
 const storage = createSqliteStorage(new DatabaseSync(databasePath));
 storage.migrate();
-storage.recordAdministrationConfiguration(platformAdministrators, workspaceCreation, new Date().toISOString());
+let operator: string | undefined;
+if (process.argv.includes('--apply-administration-configuration')) {
+  const user = userInfo();
+  operator = user.uid >= 0 ? `os-uid:${user.uid}` : `os-user:${user.username}`;
+}
+storage.recordAdministrationConfiguration(platformAdministrators, workspaceCreation, new Date().toISOString(), operator);
 const cursorSecret = process.env.CURSOR_SECRET ?? randomBytes(32).toString('base64url');
 if (!process.env.CURSOR_SECRET) console.warn('Using a temporary cursor secret; restarting invalidates sync cursors.');
 if (!configured) console.warn('Auth0 is not configured. Set AUTH0_DOMAIN, AUTH0_CLIENT_ID, and AUTH0_AUDIENCE in .env.');
