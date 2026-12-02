@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createSign, generateKeyPairSync } from 'node:crypto';
 import { test } from 'node:test';
-import { createAccessTokenVerifier } from '../packages/identity/src/index.js';
+import { createAccessTokenVerifier, createOidcProfileResolver } from '../packages/identity/src/index.js';
 
 const now = 1_800_000_000;
 const auth0Issuer = 'https://tenant.eu.auth0.com/';
@@ -72,6 +72,40 @@ test('exposes email for invitation acceptance only when the access-token claim i
     email: 'person@example.test',
     email_verified: false,
   })), { issuer: auth0Issuer, subject: 'subject-123' });
+});
+
+test('loads profile fields from the configured UserInfo endpoint and binds them to the verified account', async () => {
+  const principal = { issuer: auth0Issuer, subject: 'subject-123' };
+  let response = { sub: principal.subject, name: ' Example member ', email: 'member@example.test', email_verified: true };
+  let requests = 0;
+  const resolveProfile = createOidcProfileResolver({ issuer: auth0Issuer, userInfoUrl: `${auth0Issuer}userinfo` }, {
+    fetch: async (url, options) => {
+      requests++;
+      assert.equal(String(url), `${auth0Issuer}userinfo`);
+      assert.equal(new Headers(options?.headers).get('authorization'), 'Bearer access-token');
+      assert.equal(options?.redirect, 'error');
+      return Response.json(response);
+    },
+  });
+  assert.deepEqual(await resolveProfile('access-token', principal), {
+    displayName: 'Example member', verifiedEmail: 'member@example.test',
+  });
+  response.email_verified = false;
+  assert.deepEqual(await resolveProfile('access-token', principal), { displayName: 'Example member' });
+  response = { ...response, sub: 'another-account' };
+  await assert.rejects(resolveProfile('access-token', principal), /subject does not match/);
+  const before = requests;
+  await assert.rejects(resolveProfile('access-token', { ...principal, issuer: 'https://other.example/' }), /issuer does not match/);
+  assert.equal(requests, before);
+});
+
+test('surfaces UserInfo service failures and rejects oversized profile responses', async () => {
+  const config = { issuer: auth0Issuer, userInfoUrl: `${auth0Issuer}userinfo` };
+  const principal = { issuer: auth0Issuer, subject: 'subject-123' };
+  const unavailable = createOidcProfileResolver(config, { fetch: async () => new Response(null, { status: 503 }) });
+  await assert.rejects(unavailable('access-token', principal), /status 503/);
+  const oversized = createOidcProfileResolver(config, { fetch: async () => Response.json({ sub: principal.subject, name: 'x'.repeat(70_000) }) });
+  await assert.rejects(oversized('access-token', principal), /size limit/);
 });
 
 test('rejects invalid issuer, audience, expiry, and not-before claims', async () => {

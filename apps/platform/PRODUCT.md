@@ -23,7 +23,7 @@ remain read-only. The offline demo remains unchanged.
 
 ## Interface
 
-This functional test surface uses mithril-materialized controls and a restrained
+This functional test surface uses mithril-materialized 5.1.0 controls and a restrained
 layout. Light, dark, and system themes are available, and the theme preference
 persists locally. A top-right avatar account menu provides account details,
 workspace roles, theme preferences and authorized administration navigation.
@@ -31,6 +31,9 @@ Internal navigation retains the in-memory authenticated session.
 The `/admin/` area uses searchable paginated tables and a workspace-member
 management view. Platform administrators have instance-wide metadata scope;
 workspace administrators have only their managed-workspace scope.
+Member rows use names or verified email, with technical identifiers kept in
+expandable details. Sign-in imports profile fields from the trusted provider's
+subject-matched UserInfo response without replacing a chosen display name.
 Platform and generic consumer views share the authentication implementation.
 Platform-administrator assignment is explicit server-side configuration, with
 optional administrator-only workspace creation. Consumer-specific item counts

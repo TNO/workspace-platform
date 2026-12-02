@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { userInfo } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { serve } from '@hono/node-server';
-import { createAccessTokenVerifier, InvalidAccessTokenError } from '@workspace-platform/identity';
+import { createAccessTokenVerifier, createOidcProfileResolver, InvalidAccessTokenError } from '@workspace-platform/identity';
 import { createSqliteStorage } from '@workspace-platform/storage-sqlite';
 import { createWorkspaceApi } from './workspaces.js';
 
@@ -44,9 +44,11 @@ if (!configured) console.warn('Auth0 is not configured. Set AUTH0_DOMAIN, AUTH0_
 const verifier = configured && issuer && audience
   ? createAccessTokenVerifier({ issuer, audience, jwksUrl: `${issuer}.well-known/jwks.json` })
   : { async verify(): Promise<never> { throw new InvalidAccessTokenError(); } };
-const api = createWorkspaceApi({ storage, verifier, cursorSecret, platformAdministrators, workspaceCreation });
+const resolveProfile = configured && issuer
+  ? createOidcProfileResolver({ issuer, userInfoUrl: `${issuer}userinfo` }) : undefined;
+const api = createWorkspaceApi({ storage, verifier, cursorSecret, platformAdministrators, workspaceCreation, resolveProfile });
 api.get('/api/v1/config', (context) => context.json(configured
-  ? { configured: true, issuer, clientId, audience }
+  ? { configured: true, issuer, clientId, audience, profileSyncEnabled: true }
   : { configured: false }));
 const port = Number(process.env.PORT ?? 8787);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be between 1 and 65535.');

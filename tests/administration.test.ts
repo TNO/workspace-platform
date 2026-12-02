@@ -41,6 +41,38 @@ test('legacy administration configuration must be explicitly reapplied without f
   storage.close();
 });
 
+test('profile sync supplies names and verified emails for members without trusting browser profile claims', async () => {
+  const actor = { issuer: 'https://tenant.example.test/', subject: 'member' };
+  const storage = createSqliteStorage(new DatabaseSync(':memory:'));
+  storage.migrate();
+  storage.createWorkspace({ id: 'managed', name: 'Managed', owner: actor });
+  const api = createWorkspaceApi({
+    storage, cursorSecret: 'test-secret-with-more-than-thirty-two-bytes',
+    verifier: { async verify() { return actor; } },
+    resolveProfile: async (token, principal) => {
+      assert.equal(token, 'test-token');
+      assert.deepEqual(principal, actor);
+      return { displayName: 'Member Name', verifiedEmail: 'member@example.test' };
+    },
+  });
+  assert.equal((await api.request('/api/v1/me/profile/sync', { method: 'POST' })).status, 401);
+  const sync = () => api.request('/api/v1/me/profile/sync', {
+    method: 'POST', headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
+    body: JSON.stringify({ displayName: 'Forged name', verifiedEmail: 'forged@example.test' }),
+  });
+  assert.equal((await sync()).status, 200);
+  const response = await api.request('/api/v1/admin/workspaces/managed/members', { headers: { authorization: 'Bearer test-token' } });
+  const { items } = await response.json();
+  assert.equal(items[0].displayName, 'Member Name');
+  assert.equal(items[0].verifiedEmail, 'member@example.test');
+  const registeredAt = storage.getUser(actor)?.registeredAt;
+  storage.updateDisplayName(actor, 'Chosen name', new Date().toISOString());
+  await sync();
+  assert.equal(storage.getUser(actor)?.displayName, 'Chosen name');
+  assert.equal(storage.getUser(actor)?.registeredAt, registeredAt);
+  storage.close();
+});
+
 test('administration lists are scoped and do not confer private document access', async () => {
   const issuer = 'https://tenant.example.test/';
   const identities = {

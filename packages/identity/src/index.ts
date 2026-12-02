@@ -23,6 +23,13 @@ export interface AccessTokenVerifier {
   verify(token: string): Promise<AccessTokenPrincipal>;
 }
 
+export interface OidcProfile {
+  displayName?: string;
+  verifiedEmail?: string;
+}
+
+export type OidcProfileResolver = (token: string, principal: AccessTokenPrincipal) => Promise<OidcProfile>;
+
 export interface AccessTokenVerifierOptions {
   fetch?: typeof fetch;
   now?: () => number;
@@ -52,12 +59,12 @@ function validateHttpsUrl(value: string, label: string): URL {
   return url;
 }
 
-async function readBoundedBody(response: Response): Promise<string> {
+async function readBoundedBody(response: Response, label = 'JWKS'): Promise<string> {
   const contentLength = response.headers.get('content-length');
   if (contentLength && Number(contentLength) > MAX_JWKS_BYTES) {
-    throw new Error('JWKS response exceeds the configured size limit.');
+    throw new Error(`${label} response exceeds the configured size limit.`);
   }
-  if (!response.body) throw new Error('JWKS response has no body.');
+  if (!response.body) throw new Error(`${label} response has no body.`);
 
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -68,7 +75,7 @@ async function readBoundedBody(response: Response): Promise<string> {
     total += value.byteLength;
     if (total > MAX_JWKS_BYTES) {
       await reader.cancel();
-      throw new Error('JWKS response exceeds the configured size limit.');
+      throw new Error(`${label} response exceeds the configured size limit.`);
     }
     chunks.push(value);
   }
@@ -79,6 +86,33 @@ async function readBoundedBody(response: Response): Promise<string> {
     offset += chunk.byteLength;
   }
   return new TextDecoder().decode(body);
+}
+
+export function createOidcProfileResolver(
+  config: { issuer: string; userInfoUrl: string },
+  options: Pick<AccessTokenVerifierOptions, 'fetch'> = {},
+): OidcProfileResolver {
+  const issuer = validateHttpsUrl(config.issuer, 'OIDC issuer').toString();
+  const userInfoUrl = validateHttpsUrl(config.userInfoUrl, 'UserInfo URL');
+  const fetcher = options.fetch ?? fetch;
+  return async (token, principal) => {
+    if (principal.issuer !== issuer) throw new Error('UserInfo issuer does not match the authenticated account.');
+    const response = await fetcher(userInfoUrl, {
+      headers: { authorization: `Bearer ${token}` },
+      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok) throw new Error(`UserInfo request failed with status ${response.status}.`);
+    const profile: unknown = JSON.parse(await readBoundedBody(response, 'UserInfo'));
+    if (!isRecord(profile) || profile.sub !== principal.subject) {
+      throw new Error('UserInfo subject does not match the authenticated account.');
+    }
+    return {
+      ...(typeof profile.name === 'string' && profile.name.trim()
+        ? { displayName: profile.name.trim().slice(0, 120) } : {}),
+      ...(typeof profile.email === 'string' && profile.email.trim() && profile.email.length <= 320 && profile.email_verified === true
+        ? { verifiedEmail: profile.email.trim() } : {}),
+    };
+  };
 }
 
 function parseJwks(body: string): Map<string, JWK> {

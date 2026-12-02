@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import type { AccessTokenVerifier } from '@workspace-platform/identity';
+import type { AccessTokenVerifier, OidcProfileResolver } from '@workspace-platform/identity';
 import type { JsonValue } from '@workspace-platform/contracts';
 import {
   AuthorizationError,
@@ -26,6 +26,7 @@ export interface WorkspaceApiOptions {
   now?: () => string;
   platformAdministrators?: IdentityKey[];
   workspaceCreation?: 'authenticated' | 'platform-admin';
+  resolveProfile?: OidcProfileResolver;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -65,6 +66,7 @@ export function createWorkspaceApi({
   now = () => new Date().toISOString(),
   platformAdministrators = [],
   workspaceCreation = 'authenticated',
+  resolveProfile,
 }: WorkspaceApiOptions) {
   const app = new Hono<AuthenticatedEnvironment>();
   const authenticate = requireAccessToken(verifier);
@@ -126,6 +128,12 @@ export function createWorkspaceApi({
       return jsonResponseError(context, 'invalid_request', 400);
     }
     return context.json(storage.updateDisplayName(context.get('principal'), body.displayName.trim(), now()));
+  });
+  app.post('/api/v1/me/profile/sync', async (context) => {
+    if (!resolveProfile) return jsonResponseError(context, 'profile_sync_unavailable', 404);
+    const actor = context.get('principal');
+    const profile = await resolveProfile(context.req.header('authorization')!.slice(7), actor);
+    return context.json(storage.registerUser(actor, now(), profile.verifiedEmail ?? actor.verifiedEmail, profile.displayName));
   });
   app.get('/api/v1/admin/workspaces', (context) => {
     const query = administrationQuery(context);

@@ -250,7 +250,7 @@ export interface AuditEntry {
 export interface WorkspaceStorage {
   migrate(targetVersion?: number): void;
   schemaVersion(): number;
-  registerUser(actor: IdentityKey, seenAt: string, verifiedEmail?: string): UserRecord;
+  registerUser(actor: IdentityKey, seenAt: string, verifiedEmail?: string, displayName?: string): UserRecord;
   getUser(actor: IdentityKey): UserRecord | null;
   updateDisplayName(actor: IdentityKey, displayName: string, updatedAt: string): UserRecord;
   recordAdministrationConfiguration(administrators: IdentityKey[], workspaceCreation: 'authenticated' | 'platform-admin', recordedAt: string, operator?: string): void;

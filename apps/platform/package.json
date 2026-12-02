@@ -13,7 +13,7 @@
     "@workspace-platform/oidc-client": "workspace:*",
     "@workspace-platform/storage-contract": "workspace:*",
     "mithril": "^2.3.8",
-    "mithril-materialized": "^4.1.4"
+    "mithril-materialized": "5.1.0"
   },
   "devDependencies": {
     "@types/mithril": "^2.2.2",

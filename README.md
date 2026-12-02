@@ -88,7 +88,7 @@ SQLite data is persisted at `.local/workspaces.sqlite`. `.env` and `.local/` are
 ignored by Git. Without `CURSOR_SECRET`, the development server generates a new
 secret on every restart and warns that existing cursors will expire.
 
-The platform and generic app use mithril-materialized. The top-right avatar
+The platform and generic app use mithril-materialized 5.1.0. The top-right avatar
 opens the account menu with account details, workspace roles, administration
 navigation where authorized, and the **Light / System / Dark** selector.
 Theme preferences persist locally; System follows the operating system.
@@ -130,7 +130,14 @@ is passed in a navigation URL. Internal navigation and browser back/forward
 preserve the in-memory signed-in session; a full page reload still requires sign-in.
 
 Display names are editable instance profiles, not authorization identifiers.
-Verified email is shown only when supplied by the verified access-token principal.
+At sign-in, the platform loads the user's name and verified email from the
+configured provider's UserInfo endpoint, checking that its subject matches the
+verified access-token identity. Existing chosen display names are preserved.
+The account menu's **Refresh account and roles** action retries this profile sync.
+Verified email can also come from the verified access-token principal.
+Member rows show the name or email; account IDs appear only in expandable
+details. Users without either profile field are prompted to sign in or set their
+display name in Account details. This is not an Auth0 tenant-directory sync.
 Registration records begin with the first authenticated `/me` visit observed by
 this platform version; older identity records do not imply an Auth0 registration
 date. Added dates and recorded registration dates are displayed separately.

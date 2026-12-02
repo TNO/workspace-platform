@@ -608,16 +608,22 @@ export function createSqliteStorage(db: DatabaseSync): WorkspaceStorage {
             previous ? 'administration.configure' : 'administration.bootstrap');
       });
     },
-    registerUser(actor, seenAt, verifiedEmail) {
+    registerUser(actor, seenAt, verifiedEmail, displayName) {
       return transaction(() => {
         insertIdentity(db, actor, seenAt);
         const user = getUser(actor)!;
         db.prepare(`UPDATE identities SET registered_at = COALESCE(registered_at, ?),
-          last_seen_at = ?, verified_email = COALESCE(?, verified_email) WHERE issuer = ? AND subject = ?`)
-          .run(seenAt, seenAt, verifiedEmail ?? null, actor.issuer, actor.subject);
+          last_seen_at = ?, verified_email = COALESCE(?, verified_email),
+          display_name = CASE WHEN display_name = '' THEN COALESCE(?, display_name) ELSE display_name END
+          WHERE issuer = ? AND subject = ?`)
+          .run(seenAt, seenAt, verifiedEmail ?? null, displayName ?? null, actor.issuer, actor.subject);
         if (!user.registeredAt) {
           db.prepare('INSERT INTO account_audit (id, issuer, subject, action, created_at) VALUES (?, ?, ?, ?, ?)')
             .run(randomUUID(), actor.issuer, actor.subject, 'account.register', seenAt);
+        }
+        if ((displayName && !user.displayName) || (verifiedEmail && verifiedEmail !== user.verifiedEmail)) {
+          db.prepare('INSERT INTO account_audit (id, issuer, subject, action, created_at) VALUES (?, ?, ?, ?, ?)')
+            .run(randomUUID(), actor.issuer, actor.subject, 'account.profile.sync', seenAt);
         }
         return getUser(actor)!;
       });

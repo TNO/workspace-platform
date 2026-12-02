@@ -25,6 +25,7 @@ interface PublicConfig {
   issuer?: string;
   clientId?: string;
   audience?: string;
+  profileSyncEnabled?: boolean;
 }
 interface VisibleDocument extends DocumentRecord {
   draft: boolean;
@@ -45,6 +46,7 @@ let stale = false;
 let cursor = '';
 let busy = false;
 let error = '';
+let profileError = '';
 let message = '';
 let workspaceName = '';
 let workspaceDescription = '';
@@ -292,10 +294,21 @@ async function startLogin(): Promise<void> {
   await client.startLogin();
 }
 
+async function syncProfile(): Promise<void> {
+  profileError = '';
+  try {
+    if (config?.profileSyncEnabled) await api('/me/profile/sync', 'POST');
+  } catch (cause) {
+    profileError = `Your account profile could not be refreshed. Use "Refresh account and roles" to retry. ${cause instanceof Error ? cause.message : 'The profile service is unavailable.'}`;
+  }
+  await refreshRoles();
+}
+
 function endSession(): void {
   if (!mayLeave()) return;
   client?.clear(); session = undefined; workspace = undefined;
   selected = undefined; documents = []; text = savedText = '';
+  profileError = '';
 }
 
 function accountMenu() {
@@ -315,7 +328,7 @@ function accountMenu() {
         m('p.account-name', session.profile.displayName || session.profile.verifiedEmail || 'Signed in'),
         session.platformAdministrator ? m('p', 'Platform administrator') : null,
         m(FlatButton, { href: '/account/', label: 'Account details', onclick: routeLink }),
-        m(FlatButton, { label: 'Refresh account and roles', disabled: busy, onclick: () => void run(refreshRoles) }),
+        m(FlatButton, { label: 'Refresh account and roles', disabled: busy, onclick: () => void run(syncProfile) }),
         session.canAdminister ? m(FlatButton, { href: '/admin/', label: 'Administration', onclick: routeLink }) : null,
         m('h3', 'Your workspaces'),
         session.workspaces.length ? m('ul.account-workspaces', session.workspaces.map(item => m('li', { key: item.id }, [
@@ -378,6 +391,7 @@ const App: m.Component = {
     ]),
     m('p', { role: 'status', 'aria-live': 'polite' }, busy ? 'Working...' : message),
     error ? m('p.error', { role: 'alert' }, error) : null,
+    profileError ? m('p.error', { role: 'alert' }, profileError) : null,
     !config ? m('p', 'Loading authentication configuration...') : !config.configured
       ? m('section.card', [
         m('h2', 'Auth0 setup required'),
@@ -570,6 +584,7 @@ void run(async () => {
     sessionStorage.removeItem('platform:return');
     await refreshRoles();
     signedInDestination = destination;
+    await syncProfile();
   }
 }).then(() => {
   if (signedInDestination) m.route.set(signedInDestination, {}, { replace: true });

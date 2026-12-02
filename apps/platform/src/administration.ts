@@ -21,16 +21,17 @@ const MemberSelect = Select<string>();
 const pageSize = 25;
 const emptyPage = <T>(): AdministrationPage<T> => ({ items: [], total: 0 });
 export const accountName = (user: { displayName: string; verifiedEmail: string | null; subject: string }) =>
-  user.displayName || user.verifiedEmail || user.subject;
+  user.displayName || user.verifiedEmail || 'Profile not available';
 export const formatDate = (value: string | null) => value
   ? new Date(value).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : 'Not recorded';
 
 function userCell(user: AdministrativeUser | AdministrativeMember) {
   return m('.admin-user', [
-    m(Avatar, { name: user.displayName || undefined, iconName: 'person', alt: '', size: 'small' }),
+    m(Avatar, { name: user.displayName || user.verifiedEmail || undefined, iconName: 'person', alt: '', size: 'small' }),
     m('div', [
       m('strong', accountName(user)),
-      user.displayName ? m('small', user.verifiedEmail || user.subject) : null,
+      user.displayName && user.verifiedEmail ? m('small', user.verifiedEmail) : null,
+      !user.displayName && !user.verifiedEmail ? m('small', 'Ask this user to sign in or set their display name.') : null,
       m('details.user-identifiers', [
         m('summary', 'Account ID'),
         m('small', user.subject), m('small', user.issuer),

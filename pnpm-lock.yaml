@@ -73,8 +73,8 @@ importers:
         specifier: ^2.3.8
         version: 2.3.8
       mithril-materialized:
-        specifier: ^4.0.0
-        version: 4.1.4
+        specifier: 5.1.0
+        version: 5.1.0
     devDependencies:
       '@types/mithril':
         specifier: ^2.2.2
@@ -101,8 +101,8 @@ importers:
         specifier: ^2.3.8
         version: 2.3.8
       mithril-materialized:
-        specifier: ^4.1.4
-        version: 4.1.4
+        specifier: 5.1.0
+        version: 5.1.0
     devDependencies:
       '@types/mithril':
         specifier: ^2.2.2
@@ -1331,8 +1331,8 @@ packages:
     resolution: {integrity: sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw==}
     engines: {node: 20 || >=22}
 
-  mithril-materialized@4.1.4:
-    resolution: {integrity: sha512-gvqqPy3EnJKks4KdGyeItSZjedN4ek4d50OeVYFpWNe31audDBCyZ2ep3PQ5vuZ9XdhUkuO/bYpTgdICz5KhtA==}
+  mithril-materialized@5.1.0:
+    resolution: {integrity: sha512-L6q6MqyMgc4mzHpc630lZp4utMMKjcGNGrMJeOXBf6Gy/hX1tLI1nT0DQ16DoxNI9igvtrE1Z0peO+q686anBQ==}
 
   mithril@2.3.8:
     resolution: {integrity: sha512-za/Yo7qXEckjm5syrSfaaI9Utf4tCUT3T1IOIYqH6Lrj7G0OZuYYLAY9SV4ygoaAf0+CNqU92MBt+7pmo53JVQ==}
@@ -2590,7 +2590,7 @@ snapshots:
       '@isaacs/nonrecursive-glob-match': 1.1.0
       brace-expansion: 5.1.2
 
-  mithril-materialized@4.1.4:
+  mithril-materialized@5.1.0:
     dependencies:
       mithril: 2.3.8
 
