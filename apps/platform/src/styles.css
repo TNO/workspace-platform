@@ -1,37 +1,96 @@
-@import '../../demo/src/styles.css';
-
-.container { max-width: 64rem; padding-top: 2rem; }
-h1 { font-size: 2rem; }
-h2 { margin-bottom: 0.75rem; }
-h3, h4 { margin-top: 2rem; }
-p { max-width: 72ch; line-height: 1.55; }
-a { color: #315c91; text-underline-offset: 0.2em; }
-button, input, select, textarea { font: inherit; }
-button {
-  min-height: 2.75rem;
-  padding: 0.6rem 0.9rem;
-  border: 1px solid #536478;
-  border-radius: 0.35rem;
-  background: #fff;
-  color: #17212f;
-  cursor: pointer;
+:root {
+  color-scheme: light;
+  --mm-primary-color: #00796b;
+  --mm-error-color: #c62828;
+  --mm-text-on-primary: var(--mm-button-text);
 }
-button:hover { background: #e8eef6; }
-button:disabled { color: #536478; background: #eef1f4; cursor: not-allowed; }
-:focus-visible { outline: 3px solid #315c91; outline-offset: 2px; }
-::selection { background: #d3e2f4; color: #17212f; }
-.field { display: grid; gap: 0.5rem; margin: 1rem 0; max-width: 42rem; }
-input, select, textarea { padding: 0.65rem; border: 1px solid #536478; border-radius: 0.35rem; }
-textarea { min-height: 20rem; font-family: ui-monospace, monospace; resize: vertical; width: 100%; box-sizing: border-box; }
-.workspace { margin-top: 2.5rem; border-top: 1px solid #c1cbd6; }
+[data-theme=dark] {
+  color-scheme: dark;
+  --mm-primary-color: #80cbc4;
+  --mm-error-color: #ef5350;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --mm-primary-color: #80cbc4;
+    --mm-error-color: #ef5350;
+  }
+}
+
+body {
+  margin: 0;
+  min-width: 20rem;
+  min-height: 100vh;
+  background: var(--mm-background-color);
+  color: var(--mm-text-primary);
+}
+
+.platform-container {
+  width: 100%;
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 2rem 1.5rem;
+}
+
+.platform-container h1 { font-size: 2rem; }
+.platform-container .material-icons {
+  font-family: 'Material Icons';
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1;
+  text-transform: none;
+}
+.platform-container h2 { font-size: 1.5rem; margin-bottom: 0.75rem; }
+.platform-container h3 { font-size: 1.25rem; }
+.platform-container h4 { font-size: 1.1rem; }
+.platform-container h3, .platform-container h4 { margin-top: 2rem; }
+.platform-container p { max-width: 72ch; line-height: 1.55; }
+.platform-container .card {
+  margin-top: 2rem;
+  padding: 1.5rem;
+  border: 1px solid var(--mm-border-color);
+  border-radius: 0.75rem;
+  background: var(--mm-surface-color);
+  box-shadow: none;
+}
+.actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 1.25rem 0; }
+.platform-container nav.actions {
+  background: transparent;
+  box-shadow: none;
+  height: auto;
+  line-height: normal;
+}
+.platform-container .btn, .platform-container .btn-flat {
+  min-height: 2.75rem;
+  height: auto;
+  white-space: normal;
+}
+.platform-container :focus-visible { outline: 3px solid var(--mm-primary-color); outline-offset: 2px; }
+.platform-container ::selection { background: var(--mm-primary-color); color: var(--mm-text-on-primary); }
+.platform-container .input-field > label, .platform-container .file-upload-types {
+  color: var(--mm-text-secondary);
+}
+.field-row { position: relative; max-width: 42rem; margin-top: 1.25rem; }
+/* Keep the textarea measurement element from widening a resized viewport. */
+.platform-container .hiddendiv { max-width: 100%; }
+.platform-container #document-json {
+  min-height: 20rem;
+  font-family: ui-monospace, monospace;
+  resize: vertical;
+  caret-color: var(--mm-text-primary);
+}
+.workspace { margin-top: 2.5rem; border-top: 1px solid var(--mm-border-color); }
 .workspace-list, .document-list { padding: 0; list-style: none; }
 .workspace-list li, .document-list li { margin: 0.75rem 0; overflow-wrap: anywhere; }
-.identity, pre { overflow-wrap: anywhere; }
-pre { white-space: pre-wrap; padding: 1rem; background: #eef1f4; }
-.file-action { margin: 1rem 0 1rem 0.5rem; }
+.account-details { margin: 1rem 0; }
+.account-details summary { cursor: pointer; color: var(--mm-text-primary); }
+.account-details dd { margin: 0.25rem 0 1rem; overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; background: var(--mm-surface-color); }
+.error { color: var(--mm-error-color); }
 .conflict button { margin: 0.5rem 0.5rem 0.5rem 0; }
 @media (max-width: 40rem) {
-  .container { padding: 1.5rem 1rem; }
-  .card { padding: 1rem; }
+  .platform-container { padding: 1.5rem 1rem; }
+  .platform-container .card { padding: 1rem; }
   .workspace-list li, .document-list li { display: grid; gap: 0.4rem; }
+  .theme-switcher { flex-wrap: wrap; }
 }

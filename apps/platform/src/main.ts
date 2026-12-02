@@ -1,7 +1,14 @@
 import m from 'mithril';
+import { Button, FlatButton, SubmitButton, TextInput, TextArea, Select, FileUpload, ThemeManager, ThemeSwitcher } from 'mithril-materialized';
 import { createOidcClient, type OidcClient } from '@workspace-platform/oidc-client';
 import type { DocumentRecord, ManagedWorkspace, WorkspaceDocument } from '@workspace-platform/storage-contract';
+import 'mithril-materialized/index.css';
+import '@fontsource/material-icons';
 import './styles.css';
+
+ThemeManager.initialize('auto');
+const PermissionSelect = Select<string>();
+const RoleSelect = Select<string>();
 
 interface Session {
   issuer: string;
@@ -159,12 +166,10 @@ async function createWorkspace(): Promise<void> {
   message = 'Workspace created. You are its owner and manager.';
 }
 
-async function importFile(event: Event): Promise<void> {
-  const input = event.currentTarget as HTMLInputElement;
-  const file = input.files?.[0];
+async function importFile(file?: File): Promise<void> {
   if (!file || !workspace) return;
   const target = workspace;
-  if (!mayLeave()) { input.value = ''; return; }
+  if (!mayLeave()) return;
   await run(async () => {
     if (file.size > 1_000_000) throw new Error('Choose a JSON file smaller than 1 MB.');
     const value: unknown = JSON.parse(await file.text());
@@ -174,7 +179,6 @@ async function importFile(event: Event): Promise<void> {
     await loadWorkspace(target);
     message = `Imported ${entries.length} draft document(s). You are the initial custodian.`;
   });
-  input.value = '';
 }
 
 function chooseDocument(document: VisibleDocument): void {
@@ -242,11 +246,9 @@ async function updatePresence(): Promise<void> {
 }
 
 function field(id: string, label: string, value: string, update: (value: string) => void, required = true) {
-  return m('label.field', { for: id }, [
-    m('span', label),
-    m('input', { id, type: 'text', value, required, disabled: busy,
-      oninput: (event: Event) => update((event.target as HTMLInputElement).value) }),
-  ]);
+  return m('.row.field-row', m(TextInput, {
+    id, label, value, isMandatory: required, disabled: busy, oninput: update,
+  }));
 }
 
 function title(document: DocumentRecord): string {
@@ -259,19 +261,20 @@ function title(document: DocumentRecord): string {
 }
 
 const App: m.Component = {
-  view: () => m('main.container', [
+  view: () => m('main.container.platform-container', [
     m('header', [
       m('h1', consumer ? 'Workspace app' : 'Workspace Platform'),
       m('p', consumer ? 'A generic managed document app. PAX and Spark keep their own GUIs and document formats.'
         : 'Create a workspace, import JSON, and manage explicit access.'),
+      m(ThemeSwitcher, { showLabels: true, i18n: { auto: 'System', autoTitle: 'Follow your system theme' } }),
       m('nav.actions', { 'aria-label': 'Applications' }, [
-        m('a', { href: '/', onclick: () => mayLeave() }, 'Platform'),
-        m('a', { href: '/app/', onclick: () => mayLeave() }, 'Open generic app'),
-        session ? m('button', { disabled: busy, onclick: () => {
+        m(FlatButton, { href: '/', label: 'Platform', onclick: () => mayLeave() }),
+        m(FlatButton, { href: '/app/', label: 'Open generic app', onclick: () => mayLeave() }),
+        session ? m(FlatButton, { label: 'End local session', disabled: busy, onclick: () => {
           if (!mayLeave()) return;
           client?.clear(); session = undefined; workspace = undefined;
           selected = undefined; documents = []; text = savedText = '';
-        } }, 'End local session') : null,
+        } }) : null,
       ]),
     ]),
     m('p', { role: 'status', 'aria-live': 'polite' }, busy ? 'Working...' : message),
@@ -284,21 +287,28 @@ const App: m.Component = {
       ]) : !session ? m('section.card', [
         m('h2', 'Sign in to your instance'),
         m('p', 'Auth0 handles authentication. Workspace roles come from this instance, not from browser claims.'),
-        m('button', { disabled: busy, onclick: () => void run(async () => {
+        m(Button, { label: 'Log in via Auth0', disabled: busy, onclick: () => void run(async () => {
           sessionStorage.setItem('platform:return', consumer ? '/app/' : '/');
           if (!client) throw new Error('Authentication configuration is incomplete. Restart the API with valid Auth0 settings.');
           await client.startLogin();
-        }) }, 'Log in via Auth0'),
+        }) }),
       ]) : [
         m('section.card', [
           m('h2', 'Your workspace roles'),
-          m('p.identity', `Signed in as ${session.subject}`),
-          m('p', 'Share this subject with a manager to be added to another workspace. Roles are scoped per workspace.'),
-          m('button', { disabled: busy, onclick: () => void run(refreshRoles) }, 'Refresh roles'),
+          m('p', 'You are signed in. Roles are scoped per workspace.'),
+          m('details.account-details', [
+            m('summary', 'Account details'),
+            m('p', 'This technical account ID is used for membership and document grants. Share it with a workspace manager when needed; it is not your display name.'),
+            m('dl', [
+              m('dt', 'Account ID'), m('dd', session.subject),
+              m('dt', 'Identity provider'), m('dd', session.issuer),
+            ]),
+          ]),
+          m(Button, { label: 'Refresh roles', disabled: busy, onclick: () => void run(refreshRoles) }),
           session.workspaces.length ? m('ul.workspace-list', session.workspaces.map((item) =>
             m('li', { key: item.id }, [
-              m('button', { disabled: busy, 'aria-pressed': workspace?.id === item.id ? 'true' : 'false',
-                onclick: () => { if (mayLeave()) void run(() => loadWorkspace(item)); } }, item.name),
+              m(Button, { label: item.name, disabled: busy, 'aria-pressed': workspace?.id === item.id ? 'true' : 'false',
+                onclick: () => { if (mayLeave()) void run(() => loadWorkspace(item)); } }),
               m('span', ` ${item.role === 'owner' ? 'Owner / manager' : item.role}`),
             ]))) : m('p', 'No assigned workspaces yet. Create one below or ask a manager to add you.'),
         ]),
@@ -308,57 +318,57 @@ const App: m.Component = {
           m('form', { onsubmit: (event: Event) => { event.preventDefault(); if (mayLeave()) void run(createWorkspace); } }, [
             field('workspace-name', 'Workspace name', workspaceName, (value) => { workspaceName = value; }),
             field('workspace-description', 'Description (optional)', workspaceDescription, (value) => { workspaceDescription = value; }, false),
-            m('button', { type: 'submit', disabled: busy || !workspaceName.trim() }, 'Create and manage workspace'),
+            m(SubmitButton, { label: 'Create and manage workspace', disabled: busy || !workspaceName.trim() }),
           ]),
         ]) : null,
         workspace ? m('section.workspace', [
           m('h2', workspace.name),
           m('p', workspace.description),
           stale ? m('p.error', { role: 'alert' }, 'This workspace snapshot is stale. Saving is disabled until you refresh access.') : null,
-          m('button', { disabled: busy, onclick: () => void run(refreshWorkspace) }, 'Refresh workspace'),
-          ['owner', 'admin', 'editor'].includes(workspace.role) ? m('label.file-action', [
-            'Import JSON collection',
-            m('input', { type: 'file', accept: '.json,application/json', disabled: busy || stale, onchange: importFile }),
-          ]) : null,
+          m(Button, { label: 'Refresh workspace', disabled: busy, onclick: () => void run(refreshWorkspace) }),
+          ['owner', 'admin', 'editor'].includes(workspace.role) ? m('.row.field-row', m(FileUpload, {
+            label: 'Import JSON collection', accept: '.json,application/json', maxSize: 1_000_000,
+            disabled: busy || stale, onFilesSelected: (files) => void importFile(files[0]),
+          })) : null,
           m('p', 'An array imports one draft per entry (up to 100). Other JSON is preserved as one document, including shared resources. The importer becomes the custodian; managers grant editors explicitly.'),
           documents.length ? m('ul.document-list', documents.map((document) => m('li', { key: document.id }, [
-            m('button', { disabled: busy, onclick: () => chooseDocument(document) }, title(document)),
+            m(Button, { label: title(document), disabled: busy, onclick: () => chooseDocument(document) }),
             m('span', ` v${document.revision} / ${document.received ? 'Received (read-only)' : document.draft
               ? document.editable ? 'Draft' : 'Draft (read-only)' : 'Published (read-only)'}`),
           ]))) : m('p', 'No accessible documents. Import JSON or ask a manager for a document grant.'),
           selected ? m('section.editor', [
             m('h3', title(selected)),
-            m('label.field', { for: 'document-json' }, [
-              m('span', `Document JSON / revision ${selected.revision}`),
-              m('textarea#document-json', { value: text, readonly: !selected.editable, spellcheck: false,
-                oninput: (event: Event) => { text = (event.target as HTMLTextAreaElement).value; } }),
-            ]),
+            m('.row.field-row', m(TextArea, {
+              id: 'document-json', label: `Document JSON / revision ${selected.revision}`,
+              value: text, readOnly: !selected.editable, rows: 12, spellcheck: false,
+              oninput: (value) => { text = value; },
+            })),
             selected.draft ? m('p', `${presenceCount} other active editor(s). Presence is advisory, expires after a minute, and never locks a document.`) : null,
             m('p', unsaved() ? 'Unsaved edits' : 'No unsaved edits'),
             latest ? m('section.conflict', { role: 'alert' }, [
               m('h4', `Newer server revision ${latest.revision}`),
               m('pre', JSON.stringify(latest.content, null, 2)),
-              m('button', { disabled: busy, onclick: () => {
+              m(Button, { label: 'Keep my edits against this revision', disabled: busy, onclick: () => {
                 selected = latest!; latest = undefined;
                 message = 'Your edits are preserved against the newer revision. Review them, then save explicitly.';
-              } }, 'Keep my edits against this revision'),
-              m('button', { disabled: busy, onclick: () => {
+              } }),
+              m(Button, { label: 'Discard my edits and use server version', disabled: busy, onclick: () => {
                 if (!window.confirm('Discard your unsaved edits and use the server version?')) return;
                 selected = latest!; latest = undefined;
                 text = savedText = JSON.stringify(selected.content, null, 2);
-              } }, 'Discard my edits and use server version'),
+              } }),
             ]) : null,
-            selected.editable ? m('button', { disabled: busy || stale || !!latest || !unsaved(),
-              onclick: () => void run(saveDocument) }, 'Save draft') : null,
+            selected.editable ? m(Button, { label: 'Save draft', disabled: busy || stale || !!latest || !unsaved(),
+              onclick: () => void run(saveDocument) }) : null,
             selected.draft && ['owner', 'admin'].includes(workspace.role) ? m('div.actions', [
-              m('button', { disabled: busy || stale || unsaved(), onclick: () => void run(async () => {
+              m(Button, { label: 'Publish saved revision', disabled: busy || stale || unsaved(), onclick: () => void run(async () => {
                 await api(`/workspaces/${workspace!.id}/documents/${selected!.id}/publication`, 'PUT', { revision: selected!.revision });
                 message = 'Revision published.';
-              }) }, 'Publish saved revision'),
-              m('button', { disabled: busy || stale, onclick: () => void run(async () => {
+              }) }),
+              m(Button, { label: 'Withdraw publication', disabled: busy || stale, onclick: () => void run(async () => {
                 await api(`/workspaces/${workspace!.id}/documents/${selected!.id}/publication`, 'PUT', { revision: null });
                 message = 'Publication withdrawn.';
-              }) }, 'Withdraw publication'),
+              }) }),
             ]) : null,
             selected.draft && ['owner', 'admin'].includes(workspace.role) ? m('form', {
               onsubmit: (event: Event) => { event.preventDefault(); void run(async () => {
@@ -369,11 +379,13 @@ const App: m.Component = {
               }); },
             }, [
               m('h4', 'Grant document access'),
-              field('grant-subject', 'Member subject (from their role screen)', grantSubject, (value) => { grantSubject = value; }),
-              m('label.field', ['Permission', m('select', { value: grantPermission,
-                onchange: (event: Event) => { grantPermission = (event.target as HTMLSelectElement).value; } },
-              [m('option', { value: 'read' }, 'Read'), m('option', { value: 'edit' }, 'Edit')])]),
-              m('button', { type: 'submit', disabled: busy || stale }, 'Grant access'),
+              field('grant-subject', 'Member account ID (in Account details)', grantSubject, (value) => { grantSubject = value; }),
+              m('.row.field-row', m(PermissionSelect, {
+                label: 'Permission', checkedId: grantPermission, disabled: busy || stale,
+                options: [{ id: 'read', label: 'Read' }, { id: 'edit', label: 'Edit' }],
+                onchange: ([value]) => { if (value) grantPermission = value; },
+              })),
+              m(SubmitButton, { label: 'Grant access', disabled: busy || stale }),
             ]) : null,
           ]) : null,
           ['owner', 'admin'].includes(workspace.role) && !consumer ? m('form', {
@@ -385,12 +397,14 @@ const App: m.Component = {
             }); },
           }, [
             m('h3', 'Add a workspace member'),
-            field('member-subject', 'Auth0 subject (from their role screen)', memberSubject, (value) => { memberSubject = value; }),
-            m('label.field', ['Workspace role', m('select', { value: memberRole,
-              onchange: (event: Event) => { memberRole = (event.target as HTMLSelectElement).value; } },
-            [m('option', { value: 'admin' }, 'Workspace admin'), m('option', { value: 'editor' }, 'Editor'),
-              m('option', { value: 'member' }, 'Member')])]),
-            m('button', { type: 'submit', disabled: busy || stale }, 'Assign workspace role'),
+            field('member-subject', 'Member account ID (in Account details)', memberSubject, (value) => { memberSubject = value; }),
+            m('.row.field-row', m(RoleSelect, {
+              label: 'Workspace role', checkedId: memberRole, disabled: busy || stale,
+              options: [{ id: 'admin', label: 'Workspace admin' }, { id: 'editor', label: 'Editor' },
+                { id: 'member', label: 'Member' }],
+              onchange: ([value]) => { if (value) memberRole = value; },
+            })),
+            m(SubmitButton, { label: 'Assign workspace role', disabled: busy || stale }),
           ]) : null,
         ]) : null,
       ],

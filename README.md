@@ -54,7 +54,11 @@ In-instance federation is opt-in. Workspace owners can list workspace metadata i
 The managed platform is separate from the offline demo and uses real Auth0
 authorization-code/PKCE login. Passwords stay with Auth0; access tokens stay in
 memory and are not persisted. No refresh token is requested. Auth0 may show its
-consent screen on localhost.
+consent screen on localhost. This is authorization consent, not workspace
+registration. A first-party SPA can skip consent on a verifiable HTTPS callback
+when the API's **Allow Skipping User Consent** setting permits it; localhost and
+loopback callbacks can still require protective confirmation. Other local users
+may see it too. See [Auth0's consent guidance](https://auth0.com/docs/get-started/applications/third-party-applications/user-consent-and-third-party-applications).
 
 1. Copy `.env.example` to `.env` and configure an Auth0 tenant hostname, a public
    SPA client ID, and an RS256 API audience. Do not configure a SPA client secret.
@@ -83,6 +87,10 @@ SQLite data is persisted at `.local/workspaces.sqlite`. `.env` and `.local/` are
 ignored by Git. Without `CURSOR_SECRET`, the development server generates a new
 secret on every restart and warns that existing cursors will expire.
 
+The platform and generic app use mithril-materialized. The **Light / System /
+Dark** selector persists the preference in local browser storage; System follows
+the operating system's color scheme.
+
 ### Initial ownership and editing
 
 For imports without framework ownership, the importer becomes each document's
@@ -93,7 +101,7 @@ specific documents. An editor role alone does not permit editing someone else's
 draft. Members can read published documents; private draft reads require creator
 access or a grant. Administrators do not implicitly gain content access.
 
-In the platform, add a member using the Auth0 subject shown on their role screen;
+In the platform, add a member using the account ID in their collapsed **Account details**;
 the current test UI supports identities from the same issuer. Then select a
 document and grant that member read or edit access. Creator reassignment is not
 implemented; grants delegate access without rewriting historical custody.

@@ -8,10 +8,12 @@
     "build": "vite build"
   },
   "dependencies": {
+    "@fontsource/material-icons": "^5.3.0",
     "@workspace-platform/contracts": "workspace:*",
     "@workspace-platform/oidc-client": "workspace:*",
     "@workspace-platform/storage-contract": "workspace:*",
-    "mithril": "^2.3.8"
+    "mithril": "^2.3.8",
+    "mithril-materialized": "^4.1.4"
   },
   "devDependencies": {
     "@types/mithril": "^2.2.2",
