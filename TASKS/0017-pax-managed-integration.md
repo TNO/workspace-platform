@@ -21,3 +21,4 @@ Add an opt-in managed mode for PAX while retaining its standalone editor and loc
 
 ## Agent Notes
 - Blocked on 0007, 0008, and 0011, and because the PAX consumer repository/schema is not configured in this workspace.
+- Update: 0007 now covers only generic publication and is done. Remaining blockers are 0008, 0011, and access to the PAX consumer/schema for its integration-specific criteria.

@@ -20,4 +20,4 @@ Provide a dedicated, accessible administration experience for managed instances 
 - Managed route layout is domain SPA at `/`, admin at `/admin/`, and API at `/api/v1/`; static/navigation fallback is explicit and unknown API paths return JSON 404.
 
 ## Agent Notes
-- Blocked on 0007 and 0008: the required publication policy and in-instance sharing workflows are not complete.
+- Blocked on 0008: the required in-instance sharing workflows are not complete.
