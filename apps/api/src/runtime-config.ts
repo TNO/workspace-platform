@@ -1,5 +1,16 @@
 import type { IdentityKey } from '@workspace-platform/storage-contract';
 
+export function parsePlatformAdminSubjects(value = '[]'): string[] {
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); }
+  catch { throw new Error('PLATFORM_ADMIN_SUBJECTS must be a JSON array of account IDs.'); }
+  if (!Array.isArray(parsed) || !parsed.every(subject =>
+    typeof subject === 'string' && subject.length > 0 && subject.trim() === subject)) {
+    throw new Error('PLATFORM_ADMIN_SUBJECTS must be a JSON array of account IDs.');
+  }
+  return parsed;
+}
+
 export function parsePrivacyOperators(value = '[]'): IdentityKey[] {
   let parsed: unknown;
   try {

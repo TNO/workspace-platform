@@ -79,6 +79,8 @@ test('Worker exposes only public OIDC/UI config and fails closed on invalid secu
     messages: { greeting: 'Hallo' },
   });
   for (const overrides of [
+    { PLATFORM_ADMIN_SUBJECTS: '[" administrator "]' },
+    { PLATFORM_ADMIN_SUBJECTS: 'invalid' },
     { PRIVACY_OPERATORS_JSON: '["administrator"]' },
     { UI_MESSAGES_JSON: '{"bad":42}' },
     { UI_MESSAGES_JSON: JSON.stringify({ text: 'a'.repeat(65_536) }) },

@@ -1,7 +1,7 @@
 import { createAccessTokenVerifier, createOidcProfileResolver } from '../../../packages/identity/src/index.js';
 import type { D1Database } from '../../../packages/storage-d1/src/index.js';
 import { createD1Storage } from '../../../packages/storage-d1/src/index.js';
-import { parsePrivacyOperators, parseUiConfig } from '../../api/src/runtime-config.js';
+import { parsePlatformAdminSubjects, parsePrivacyOperators, parseUiConfig } from '../../api/src/runtime-config.js';
 import { createWorkspaceApi } from '../../api/src/workspaces.js';
 
 export interface WorkerEnv {
@@ -35,11 +35,7 @@ function apiFor(env: WorkerEnv) {
   }
   const jwksUrl = httpsUrl(env.OIDC_JWKS_URL || new URL('.well-known/jwks.json', issuer).href, 'OIDC_JWKS_URL');
   const userInfoUrl = httpsUrl(env.OIDC_USERINFO_URL || new URL('userinfo', issuer).href, 'OIDC_USERINFO_URL');
-  const subjects: unknown = JSON.parse(env.PLATFORM_ADMIN_SUBJECTS ?? '[]');
-  if (!Array.isArray(subjects) || !subjects.every(subject =>
-    typeof subject === 'string' && subject.length > 0 && subject.trim() === subject)) {
-    throw new Error('PLATFORM_ADMIN_SUBJECTS must be a JSON array of account IDs.');
-  }
+  const subjects = parsePlatformAdminSubjects(env.PLATFORM_ADMIN_SUBJECTS);
   const privacyOperators = parsePrivacyOperators(env.PRIVACY_OPERATORS_JSON);
   const uiConfig = parseUiConfig(env.UI_LOCALE, env.UI_MESSAGES_JSON);
   const workspaceCreation = env.WORKSPACE_CREATION_POLICY ?? 'authenticated';

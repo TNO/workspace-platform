@@ -10,7 +10,7 @@ import { createPostgresStorage } from '@workspace-platform/storage-postgres';
 import { createSqliteStorage } from '@workspace-platform/storage-sqlite';
 import type { WorkspaceStorage } from '@workspace-platform/storage-contract';
 import { createWorkspaceApi } from './workspaces.js';
-import { parsePrivacyOperators, parseUiConfig } from './runtime-config.js';
+import { parsePlatformAdminSubjects, parsePrivacyOperators, parseUiConfig } from './runtime-config.js';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
@@ -31,23 +31,11 @@ for (const [name, value] of [['OIDC_ISSUER', issuer], ['OIDC_JWKS_URL', jwksUrl]
   }
 }
 
-function isAccountIdList(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every(subject => typeof subject === 'string' && subject.length > 0);
+const subjects = parsePlatformAdminSubjects(process.env.PLATFORM_ADMIN_SUBJECTS);
+if (subjects.length && !issuer) {
+  throw new Error('PLATFORM_ADMIN_SUBJECTS requires a configured issuer.');
 }
-function parseAccountIds(variable: string): string[] {
-  let value: unknown;
-  try {
-    value = JSON.parse(process.env[variable] ?? '[]');
-  } catch {
-    throw new Error(`${variable} must be a JSON array of account IDs.`);
-  }
-  if (!isAccountIdList(value) || (value.length > 0 && !issuer)) {
-    throw new Error(`${variable} must be a JSON array of account IDs for the configured issuer.`);
-  }
-  return value;
-}
-
-const platformAdministrators = parseAccountIds('PLATFORM_ADMIN_SUBJECTS').map(subject => ({ issuer: issuer!, subject }));
+const platformAdministrators = subjects.map(subject => ({ issuer: issuer!, subject }));
 const privacyOperators = parsePrivacyOperators(process.env.PRIVACY_OPERATORS_JSON);
 const uiConfig = parseUiConfig(process.env.UI_LOCALE, process.env.UI_MESSAGES_JSON || undefined);
 const workspaceCreation = process.env.WORKSPACE_CREATION_POLICY ?? 'authenticated';

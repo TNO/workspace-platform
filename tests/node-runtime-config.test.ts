@@ -1,6 +1,31 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parsePrivacyOperators, parseUiConfig } from '../apps/api/src/runtime-config.js';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+test('Node startup rejects surrounding whitespace in administrator subjects like the Worker', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'workspace-node-config-'));
+  try {
+    const result = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'),
+      fileURLToPath(new URL('../apps/api/src/server.ts', import.meta.url))], {
+      encoding: 'utf8', timeout: 15_000, cwd: directory,
+      env: {
+        ...process.env, DATABASE_PROVIDER: 'sqlite', DATABASE_PATH: join(directory, 'configuration.sqlite'),
+        AUTH0_DOMAIN: 'identity.example.test',
+        OIDC_ISSUER: 'https://identity.example.test/', OIDC_CLIENT_ID: 'fixture', OIDC_AUDIENCE: 'fixture-api',
+        OIDC_JWKS_URL: 'https://identity.example.test/jwks', OIDC_USERINFO_URL: 'https://identity.example.test/userinfo',
+        PLATFORM_ADMIN_SUBJECTS: '[" administrator "]', PRIVACY_OPERATORS_JSON: '[]',
+        UI_LOCALE: 'en', UI_MESSAGES_JSON: '{}', WORKSPACE_CREATION_POLICY: 'authenticated',
+      },
+    });
+    assert.equal(result.status, 1, result.error?.message ?? result.stderr);
+    assert.match(result.stderr, /PLATFORM_ADMIN_SUBJECTS must be a JSON array of account IDs/);
+  } finally { await rm(directory, { recursive: true }); }
+});
 
 test('privacy operators default to none and require complete explicit identities', () => {
   assert.deepEqual(parsePrivacyOperators(), []);

@@ -151,7 +151,9 @@ the Auth0 tenant's user directory.
 
 Configure platform administrators explicitly in ignored server-side `.env`:
 `PLATFORM_ADMIN_SUBJECTS=["your-auth0-account-id"]`. IDs are matched with the
-configured OIDC issuer; browser claims cannot assign this role. Stop the API and
+configured OIDC issuer; browser claims cannot assign this role.
+IDs must be nonempty exact subjects without surrounding whitespace; Node and
+Worker reject malformed lists consistently. Stop the API and
 apply bootstrap or changes explicitly with
 `pnpm dev:api --apply-administration-configuration` from an authorized
 operating-system account. The command records that OS account, action, outcome,
