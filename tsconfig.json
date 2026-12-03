@@ -7,5 +7,5 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["apps/demo/src/**/*.ts", "apps/platform/src/**/*.ts", "tests/**/*.ts", "apps/demo/vite.config.ts", "apps/platform/vite.config.ts"]
+  "include": ["apps/demo/src/**/*.ts", "apps/platform/src/**/*.ts", "tests/**/*.ts", "apps/demo/vite.config.ts", "apps/platform/vite.config.ts", "playwright.config.ts"]
 }

@@ -125,7 +125,7 @@ async function loadWorkspace(next: ManagedWorkspace, preserveEdits = false): Pro
   for (const document of snapshot.documents) combined.set(document.id, { ...document, draft: false, received: false, editable: false });
   for (const document of drafts) combined.set(document.id, { ...document, draft: true, received: false, editable: document.permission === 'edit' });
   for (const document of received) combined.set(document.id, { ...document, draft: false, received: true, editable: false });
-  if (preserveEdits && selected) {
+  if (preserveEdits && selected && unsaved()) {
     const current = combined.get(selected.id);
     if (!current?.draft) {
       markStale();
@@ -162,7 +162,7 @@ async function refreshWorkspace(): Promise<void> {
   await refreshRoles();
   const current = session?.workspaces.find((item) => item.id === id);
   if (!current) throw new Error('Workspace access was removed. Copy your unsaved edits before leaving.');
-  await loadWorkspace(current, unsaved());
+  await loadWorkspace(current, true);
   message = 'Workspace access and roles refreshed. Unsaved edits are preserved.';
 }
 
@@ -204,18 +204,28 @@ function chooseDocument(document: VisibleDocument): void {
 async function saveDocument(): Promise<void> {
   if (!selected || !workspace) return;
   const document = selected;
+  const submittedText = text;
   try {
     const saved = await api<DocumentRecord>(`/workspaces/${workspace.id}/documents/${document.id}`, 'PUT', {
-      expectedRevision: document.revision, mutationId: crypto.randomUUID(), content: JSON.parse(text),
+      expectedRevision: document.revision, mutationId: crypto.randomUUID(), content: JSON.parse(submittedText),
     });
     selected = { ...saved, draft: true, received: false, editable: true };
     documents = documents.map((item) => item.id === saved.id ? selected! : item);
-    savedText = text;
+    savedText = submittedText;
     message = 'Draft saved.';
   } catch (cause) {
+    if (cause instanceof ApiError && (cause.status === 403 || cause.status === 404)) {
+      markStale();
+      throw new Error('Document access changed. Refresh the workspace before continuing. Your unsaved edits are preserved; copy them before leaving.', { cause });
+    }
     if (!(cause instanceof ApiError) || cause.status !== 409) throw cause;
-    const current = await api<DocumentRecord>(`/workspaces/${workspace.id}/documents/${document.id}?visibility=draft`);
-    latest = { ...current, draft: true, received: false, editable: document.editable };
+    try {
+      const current = await api<DocumentRecord>(`/workspaces/${workspace.id}/documents/${document.id}?visibility=draft`);
+      latest = { ...current, draft: true, received: false, editable: document.editable };
+    } catch (reloadError) {
+      markStale();
+      throw new Error('Could not load the newer revision. Refresh workspace access before continuing. Your unsaved edits are preserved; copy them before leaving.', { cause: reloadError });
+    }
     error = 'Someone saved a newer revision. Your unsaved edits are preserved. Compare both versions before resolving.';
   }
 }
@@ -462,6 +472,7 @@ const App: m.Component = {
               m('pre', JSON.stringify(latest.content, null, 2)),
               m(Button, { label: 'Keep my edits against this revision', disabled: busy, onclick: () => {
                 selected = latest!; latest = undefined;
+                savedText = JSON.stringify(selected.content, null, 2);
                 message = 'Your edits are preserved against the newer revision. Review them, then save explicitly.';
               } }),
               m(Button, { label: 'Discard my edits and use server version', disabled: busy, onclick: () => {

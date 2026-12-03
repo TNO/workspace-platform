@@ -14,9 +14,11 @@
     "generate:sbom": "node scripts/generate-sbom.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json && pnpm --filter @workspace-platform/api typecheck",
     "test": "tsx --test tests/*.test.ts",
+    "test:browser": "playwright test",
     "build": "pnpm --filter @workspace-platform/demo build && pnpm --filter @workspace-platform/platform build && pnpm --filter @workspace-platform/api build"
   },
   "devDependencies": {
+    "@playwright/test": "^1.58.0",
     "@eslint/js": "^10.0.1",
     "eslint": "^10.16.0",
     "globals": "^16.5.0",

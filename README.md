@@ -20,6 +20,16 @@ pnpm test
 pnpm build
 ```
 
+For the managed editor's browser regressions, install Chromium once with
+`pnpm exec playwright install chromium`, then run `pnpm test:browser`.
+The suite starts its own UI on port 5180 and routes browser API requests through
+the real Hono handlers with an isolated in-memory SQLite database per test.
+Synthetic identities and an intercepted OIDC provider keep the tests independent
+of Auth0, `.env`, the local API, and existing user data. Desktop/light and
+mobile/dark cases cover advisory presence, conflict comparison and explicit
+resolution, in-flight edits, revocation, and safe access/role refresh.
+They do not test the live Auth0 service. CI installs Chromium and runs this suite.
+
 Wrangler is a project-local development dependency and can be run with `pnpm exec wrangler`. This enables the CLI only; the D1 Worker configuration and Cloudflare resources remain part of task 0011 and are not created by this setup.
 
 The demo runs without an API: it imports and exports versioned workspace JSON in browser storage, retains backups before replacement or reset, and can accept consumer-supplied import adapters. Its crime-script adapter preserves the complete `schemaVersion: 3` model as opaque workspace content without adding crime-script types to the framework contract. No deployment, identity tenant, paid resource, or package publication is configured by this repository.

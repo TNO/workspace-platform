@@ -47,6 +47,15 @@ test('presence expires and does not change document authorization or revision co
   assert.equal((await request(presence, 'member', 'POST')).status, 404);
   const active = await (await request(presence, 'owner')).json() as Array<{ subject: string }>;
   assert.deepEqual(active.map(({ subject }) => subject), ['editor']);
+  const document = '/api/v1/workspaces/workspace/documents/document';
+  assert.equal((await request(`${document}/grants`, 'owner', 'PUT', {
+    ...member, permission: 'read', granted: true,
+  })).status, 204);
+  assert.equal((await request(presence, 'member')).status, 200);
+  assert.equal((await request(presence, 'member', 'POST')).status, 403);
+  assert.equal((await request(document, 'member', 'PUT', {
+    mutationId: 'read-only', expectedRevision: 1, content: { value: 'not allowed' },
+  })).status, 403);
 
   assert.equal((await request('/api/v1/workspaces/workspace/documents/document', 'owner', 'PUT', {
     mutationId: 'next', expectedRevision: 1, content: { value: 'newer' },
@@ -54,6 +63,9 @@ test('presence expires and does not change document authorization or revision co
   assert.equal((await request('/api/v1/workspaces/workspace/documents/document', 'editor', 'PUT', {
     mutationId: 'conflict', expectedRevision: 1, content: { value: 'older' },
   })).status, 409);
+  assert.deepEqual((await (await request(`${document}?visibility=draft`, 'owner')).json() as {
+    content: unknown;
+  }).content, { value: 'newer' });
 
   storage.grantDocumentAccess({
     workspaceId: 'workspace', documentId: 'document', actor: owner,
@@ -66,7 +78,12 @@ test('presence expires and does not change document authorization or revision co
     grantee: editor, permission: 'edit', granted: true,
   });
   assert.equal((await request(presence, 'editor', 'POST')).status, 204);
-  time = '2030-01-01T00:01:01.000Z';
+  time = '2030-01-01T00:00:59.999Z';
+  assert.equal((await (await request(presence, 'owner')).json() as unknown[]).length, 1);
+  time = '2030-01-01T00:01:00.000Z';
   assert.deepEqual(await (await request(presence, 'owner')).json(), []);
+  assert.equal((await request(document, 'editor', 'PUT', {
+    mutationId: 'after-expiry', expectedRevision: 2, content: { value: 'saved without presence' },
+  })).status, 200);
   storage.close();
 });
