@@ -12,13 +12,13 @@ The sequence prioritizes a usable contract and local demo, then framework capabi
 - [x] 0007 Drafts and publication
 - [x] 0008 In-instance federation *(needs 0007)*
 - [x] 0009 Presence and conflict UI *(needs 0006)*
-- [ ] 0010 Admin SPA and client UI *(needs 0008)*
+- [x] 0010 Admin SPA and client UI
 
 ## Milestone 2 — Providers and operations
-- [ ] 0011 D1 and Worker template *(needs 0003, 0006)*
-- [ ] 0012 PostgreSQL, Node, and Docker *(needs 0003, 0006)*
-- [ ] 0013 Privacy, retention, and audit *(blocked — policy decisions required)*
-- [ ] 0014 Migration and exit *(blocked — needs 0013)*
+- [ ] 0011 D1 and Worker template *(local implementation complete; approved staging and acceptance pending)*
+- [x] 0012 PostgreSQL, Node, and Docker *(needs 0003, 0006)*
+- [x] 0013 Privacy, retention, and audit *(configurable technical controls; organizational policy approval separate)*
+- [x] 0014 Migration and exit
 - [x] 0015 CI and security gates *(needs 0001)*
 
 ## Milestone 3 — Consumer adoption and readiness

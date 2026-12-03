@@ -102,29 +102,29 @@ export function createChangeFeed(
   }
 
   return {
-    snapshot(workspaceId: string, principal: AccessTokenPrincipal) {
-      const snapshot = storage.getPublishedSnapshot(workspaceId, identity(principal));
+    async snapshot(workspaceId: string, principal: AccessTokenPrincipal) {
+      const snapshot = (await storage.getPublishedSnapshot(workspaceId, identity(principal)));
       return {
         ...snapshot,
         cursor: encodeFor(workspaceId, principal, snapshot.watermark, snapshot.watermark),
       };
     },
-    readPage(workspaceId: string, principal: AccessTokenPrincipal, cursor: string, limit = 50): ChangeFeedPage {
+    async readPage(workspaceId: string, principal: AccessTokenPrincipal, cursor: string, limit = 50): Promise<ChangeFeedPage> {
       const claims = decode(cursor);
       if (claims.workspaceId !== workspaceId || claims.issuer !== principal.issuer
         || claims.subject !== principal.subject) {
         throw new InvalidChangeCursorError();
       }
-      if (!storage.getMembership(workspaceId, identity(principal))?.active) throw new AuthorizationError();
+      if (!(await storage.getMembership(workspaceId, identity(principal)))?.active) throw new AuthorizationError();
 
-      const currentWatermark = storage.changeWatermark(workspaceId);
+      const currentWatermark = (await storage.changeWatermark(workspaceId));
       if (currentWatermark > claims.through
-        && storage.hasVisibilityChangesAfter(workspaceId, claims.through, currentWatermark)) {
+        && (await storage.hasVisibilityChangesAfter(workspaceId, claims.through, currentWatermark))) {
         return { changes: [], cursor: null, resetRequired: true, watermark: currentWatermark };
       }
       let through = claims.through;
       if (claims.after >= through) through = currentWatermark;
-      const events = storage.listChanges(workspaceId, claims.after, through, limit);
+      const events = (await storage.listChanges(workspaceId, claims.after, through, limit));
       if (events.some(({ kind }) => kind === 'access' || kind === 'deleted')) {
         return { changes: [], cursor: null, resetRequired: true, watermark: currentWatermark };
       }
@@ -132,18 +132,18 @@ export function createChangeFeed(
       const changes: ChangeFeedPage['changes'] = [];
       for (const event of events) {
         if (event.kind !== 'published' || event.documentId === null || event.revision === null) continue;
-        const document = storage.getPublishedRevisionDocument(
+        const document = (await storage.getPublishedRevisionDocument(
           workspaceId,
           event.documentId,
           event.revision,
           identity(principal),
-        );
+        ));
         if (document) changes.push({ kind: 'published', document });
       }
 
       const after = events.at(-1)?.changeId ?? claims.after;
-      const nextWatermark = storage.changeWatermark(workspaceId);
-      if (nextWatermark > through && storage.hasVisibilityChangesAfter(workspaceId, through, nextWatermark)) {
+      const nextWatermark = (await storage.changeWatermark(workspaceId));
+      if (nextWatermark > through && (await storage.hasVisibilityChangesAfter(workspaceId, through, nextWatermark))) {
         return { changes: [], cursor: null, resetRequired: true, watermark: nextWatermark };
       }
       if (after >= through) through = nextWatermark;

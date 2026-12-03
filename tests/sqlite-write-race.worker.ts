@@ -18,7 +18,7 @@ Atomics.notify(gate, 0);
 Atomics.wait(gate, 1, 0);
 
 try {
-  storage.saveDocument({
+  await storage.saveDocument({
     workspaceId: 'workspace-1',
     documentId: 'document-1',
     actor: { issuer: 'https://id.example.test/', subject: 'owner-1' },
@@ -34,5 +34,5 @@ try {
     parentPort.postMessage(error instanceof Error ? error.message : 'unknown failure');
   }
 } finally {
-  storage.close();
+  await storage.close();
 }

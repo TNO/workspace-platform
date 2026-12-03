@@ -24,7 +24,7 @@ const identities = new Map([
 
 test('exposes authenticated workspace operations with authorization and safe conflicts', async () => {
   const storage = createSqliteStorage(new DatabaseSync(':memory:'));
-  storage.migrate();
+  await storage.migrate();
   const api = createWorkspaceApi({
     storage,
     cursorSecret: 'test-secret-with-more-than-thirty-two-bytes',
@@ -48,9 +48,9 @@ test('exposes authenticated workspace operations with authorization and safe con
   });
   assert.equal(created.status, 201);
   const workspace = await created.json() as { id: string };
-  storage.setMembership({ workspaceId: workspace.id, actor: owner, member: admin, role: 'admin' });
-  storage.setMembership({ workspaceId: workspace.id, actor: owner, member: editor, role: 'editor' });
-  storage.setMembership({ workspaceId: workspace.id, actor: owner, member, role: 'member' });
+  await storage.setMembership({ workspaceId: workspace.id, actor: owner, member: admin, role: 'admin' });
+  await storage.setMembership({ workspaceId: workspace.id, actor: owner, member: editor, role: 'editor' });
+  await storage.setMembership({ workspaceId: workspace.id, actor: owner, member, role: 'member' });
 
   const initialSyncResponse = await api.request(`/api/v1/workspaces/${workspace.id}/sync`, {
     headers: { authorization: 'Bearer member-token' },
@@ -109,7 +109,7 @@ test('exposes authenticated workspace operations with authorization and safe con
   );
   assert.equal(publishedForAdmin.status, 404);
 
-  storage.grantDocumentAccess({
+  await storage.grantDocumentAccess({
     workspaceId: workspace.id,
     documentId: 'document-1',
     actor: owner,
@@ -139,19 +139,19 @@ test('exposes authenticated workspace operations with authorization and safe con
   );
   assert.equal(deleted.status, 404);
 
-  storage.setMembership({ workspaceId: workspace.id, actor: owner, member, role: null });
+  await storage.setMembership({ workspaceId: workspace.id, actor: owner, member, role: null });
   const revokedMember = await api.request(
     `/api/v1/workspaces/${workspace.id}/documents/document-1`,
     { headers: { authorization: 'Bearer member-token' } },
   );
   assert.equal(revokedMember.status, 404);
-  storage.close();
+  await storage.close();
 });
 
 test('creates hashed, rate-limited invitations and requires verified email to accept', async () => {
   const storage = createSqliteStorage(new DatabaseSync(':memory:'));
-  storage.migrate();
-  const workspace = storage.createWorkspace({ id: 'workspace-1', name: 'Research', owner });
+  await storage.migrate();
+  const workspace = await storage.createWorkspace({ id: 'workspace-1', name: 'Research', owner });
   const api = createWorkspaceApi({
     storage,
     cursorSecret: 'test-secret-with-more-than-thirty-two-bytes',
@@ -175,10 +175,10 @@ test('creates hashed, rate-limited invitations and requires verified email to ac
   const invitationResponse = await createInvite(1);
   assert.equal(invitationResponse.status, 201);
   const invitation = await invitationResponse.json() as { id: string; token: string };
-  const stored = storage.getInvitation(invitation.id);
+  const stored = await storage.getInvitation(invitation.id);
   assert.equal(stored?.workspaceId, workspace.id);
   assert.equal('token' in (stored ?? {}), false);
-  const auditLog = JSON.stringify(storage.listAudit(workspace.id));
+  const auditLog = JSON.stringify(await storage.listAudit(workspace.id));
   assert.equal(auditLog.includes(invitation.token), false);
   assert.equal(auditLog.includes('invitee@example.test'), false);
 
@@ -203,7 +203,7 @@ test('creates hashed, rate-limited invitations and requires verified email to ac
 
   const responses = await Promise.all([2, 3, 4, 5, 6].map(createInvite));
   assert.deepEqual(responses.map(({ status }) => status), [201, 201, 201, 201, 429]);
-  assert.ok(storage.listAudit(workspace.id).some(({ action, outcome }) =>
+  assert.ok((await storage.listAudit(workspace.id)).some(({ action, outcome }) =>
     action === 'request.invitation.create' && outcome === 'rate_limited'));
-  storage.close();
+  await storage.close();
 });

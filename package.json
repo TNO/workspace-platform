@@ -5,7 +5,7 @@
   "type": "module",
   "packageManager": "pnpm@10.27.0",
   "engines": {
-    "node": ">=22.5"
+    "node": ">=22.13"
   },
   "scripts": {
     "dev:api": "tsx apps/api/src/server.ts",
@@ -15,14 +15,16 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && pnpm --filter @workspace-platform/api typecheck",
     "test": "tsx --test tests/*.test.ts",
     "test:browser": "playwright test",
+    "operator": "tsx scripts/workspace-operator.ts",
     "build": "pnpm --filter @workspace-platform/demo build && pnpm --filter @workspace-platform/platform build && pnpm --filter @workspace-platform/api build"
   },
   "devDependencies": {
-    "@playwright/test": "^1.58.0",
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.58.0",
     "eslint": "^10.16.0",
     "globals": "^16.5.0",
     "hono": "^4.11.3",
+    "miniflare": "^4.20260730.0",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.48.1",

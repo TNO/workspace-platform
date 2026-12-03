@@ -1,0 +1,431 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { rm } from 'node:fs/promises';
+import { Miniflare } from 'miniflare';
+import { test } from 'node:test';
+import {
+  AuthorizationError,
+  MigrationValidationError,
+  PrivacyPolicyError,
+  RevisionConflictError,
+} from '../packages/storage-contract/src/index.js';
+import { stateChecksum } from '../packages/migration/src/manifest.js';
+import { createD1Storage } from '../packages/storage-d1/src/index.js';
+
+const owner = { issuer: 'https://id.example.test/', subject: 'd1-owner' };
+const editor = { issuer: 'https://id.example.test/', subject: 'd1-editor' };
+
+function createMiniflare(d1Databases: Record<string, string>): Miniflare {
+  return new Miniflare({
+    modules: true,
+    script: 'export default { fetch() { return new Response("ok"); } };',
+    compatibilityDate: '2026-08-06',
+    d1Databases,
+  });
+}
+
+test('D1 wrappers inspect and reuse persisted schemas without implicit migration', async () => {
+  const persistence = `.local/d1-lifecycle-${randomUUID()}`;
+  const start = () => new Miniflare({
+    modules: true,
+    script: 'export default { fetch() { return new Response("ok"); } };',
+    compatibilityDate: '2026-08-06',
+    d1Databases: { DB: 'd1-lifecycle' },
+    d1Persist: persistence,
+  });
+  const bounded = async <T>(operation: Promise<T>): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        operation,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('D1 operation timed out')), 2000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  let runtime = start();
+  try {
+    let database = await runtime.getD1Database('DB');
+    let storage = createD1Storage(database);
+    assert.equal(await bounded(storage.schemaVersion()), 0);
+    assert.equal(await bounded(storage.schemaVersion()), 0);
+    const schema = await bounded(database.prepare(
+      "SELECT name FROM sqlite_master WHERE name IN ('schema_migrations', '__workspace_d1_batch_guard')",
+    ).all() as Promise<{ results: unknown[] }>);
+    assert.deepEqual(schema.results, []);
+    await bounded(storage.migrate());
+    await bounded(database.prepare('DROP TABLE __workspace_d1_batch_guard').run());
+    await runtime.dispose();
+    runtime = start();
+    database = await runtime.getD1Database('DB');
+    storage = createD1Storage(database);
+    assert.equal(await bounded(storage.schemaVersion()), 10);
+    const guard = await bounded(database.prepare(
+      "SELECT name FROM sqlite_master WHERE name = '__workspace_d1_batch_guard'",
+    ).all() as Promise<{ results: unknown[] }>);
+    assert.deepEqual(guard.results, []);
+    storage = createD1Storage(database);
+    await bounded(storage.createWorkspace({ id: 'persisted-workspace', name: 'Persisted', owner }));
+    assert.equal((await bounded(storage.getWorkspace('persisted-workspace')))?.name, 'Persisted');
+    assert.equal(await bounded(createD1Storage(database).schemaVersion()), 10);
+  } finally {
+    await runtime.dispose();
+    await rm(persistence, { recursive: true, force: true });
+  }
+});
+
+test('D1 commits a document revision and its audit/change records atomically', async () => {
+  const miniflare = createMiniflare({ DB: 'workspace-platform-d1-test' });
+
+  try {
+    const database = await miniflare.getD1Database('DB');
+    const storage = createD1Storage(database);
+    const concurrentStorage = createD1Storage(database);
+    await storage.migrate(1);
+    assert.equal(await storage.schemaVersion(), 1);
+    await storage.createWorkspace({ id: 'workspace-d1', name: 'Research', owner });
+    await storage.migrate();
+    assert.equal(await storage.schemaVersion(), 10);
+    await storage.saveDocument({
+      workspaceId: 'workspace-d1',
+      documentId: 'document-d1',
+      actor: owner,
+      mutationId: 'initial-d1',
+      expectedRevision: null,
+      content: { writer: 'initial' },
+    });
+
+    const attempt = (writer: string) => storage.saveDocument({
+      workspaceId: 'workspace-d1',
+      documentId: 'document-d1',
+      actor: owner,
+      mutationId: `d1-${writer}`,
+      expectedRevision: 1,
+      content: { writer },
+    });
+    const outcomes = await Promise.allSettled([
+      attempt('first'),
+      concurrentStorage.saveDocument({
+        workspaceId: 'workspace-d1',
+        documentId: 'document-d1',
+        actor: owner,
+        mutationId: 'd1-second',
+        expectedRevision: 1,
+        content: { writer: 'second' },
+      }),
+    ]);
+
+    assert.equal(outcomes.filter(({ status }) => status === 'fulfilled').length, 1);
+    const rejection = outcomes.find(({ status }) => status === 'rejected');
+    assert.ok(rejection?.status === 'rejected');
+    assert.ok(rejection.reason instanceof RevisionConflictError);
+    const document = await storage.getDocument('workspace-d1', 'document-d1');
+    assert.equal(document?.revision, 2);
+    assert.ok(['first', 'second'].includes((document?.content as { writer: string }).writer));
+    const auditCount = (await storage.listAudit('workspace-d1')).filter(({ action }) => action === 'document.save').length;
+    const watermark = await storage.changeWatermark('workspace-d1');
+    assert.equal(auditCount, 2);
+    assert.equal(watermark, 2);
+
+    await database.prepare(`CREATE TRIGGER reject_document_audit
+      BEFORE INSERT ON audit_log WHEN NEW.action = 'document.save'
+      BEGIN SELECT RAISE(ABORT, 'audit blocked'); END`).run();
+    await assert.rejects(storage.saveDocument({
+      workspaceId: 'workspace-d1',
+      documentId: 'document-d1',
+      actor: owner,
+      mutationId: 'd1-triggered-rollback',
+      expectedRevision: 2,
+      content: { writer: 'must-rollback' },
+    }));
+    assert.equal((await storage.getDocument('workspace-d1', 'document-d1'))?.revision, 2);
+    assert.equal((await storage.listAudit('workspace-d1')).filter(({ action }) => action === 'document.save').length, auditCount);
+    assert.equal(await storage.changeWatermark('workspace-d1'), watermark);
+  } finally {
+    await miniflare.dispose();
+  }
+});
+
+test('D1 rechecks membership and document grants after revocation', async () => {
+  const miniflare = createMiniflare({ DB: 'workspace-platform-d1-access-test' });
+
+  try {
+    const storage = createD1Storage(await miniflare.getD1Database('DB'));
+    await storage.migrate();
+    await storage.createWorkspace({ id: 'workspace-access', name: 'Research', owner });
+    const ownerScope = { actor: owner, platformAdministrator: false };
+    assert.equal(await storage.getDirectoryListed('workspace-access', ownerScope), false);
+    await storage.setDirectoryListed('workspace-access', owner, true);
+    assert.equal(await storage.getDirectoryListed('workspace-access', ownerScope), true);
+    await assert.rejects(
+      storage.getDirectoryListed('workspace-access', { actor: editor, platformAdministrator: false }),
+      AuthorizationError,
+    );
+    await storage.setMembership({
+      workspaceId: 'workspace-access', actor: owner, member: editor, role: 'editor',
+    });
+    await storage.saveDocument({
+      workspaceId: 'workspace-access',
+      documentId: 'document-access',
+      actor: owner,
+      mutationId: 'initial-access',
+      expectedRevision: null,
+      content: { title: 'Private' },
+    });
+    await storage.grantDocumentAccess({
+      workspaceId: 'workspace-access',
+      documentId: 'document-access',
+      actor: owner,
+      grantee: editor,
+      permission: 'edit',
+      granted: true,
+    });
+    await storage.saveDocument({
+      workspaceId: 'workspace-access',
+      documentId: 'document-access',
+      actor: editor,
+      mutationId: 'editor-save',
+      expectedRevision: 1,
+      content: { title: 'Edited' },
+    });
+    await storage.grantDocumentAccess({
+      workspaceId: 'workspace-access',
+      documentId: 'document-access',
+      actor: owner,
+      grantee: editor,
+      permission: 'edit',
+      granted: false,
+    });
+    await assert.rejects(storage.saveDocument({
+      workspaceId: 'workspace-access',
+      documentId: 'document-access',
+      actor: editor,
+      mutationId: 'editor-after-grant-revocation',
+      expectedRevision: 2,
+      content: { title: 'Unauthorized' },
+    }), AuthorizationError);
+
+    await storage.grantDocumentAccess({
+      workspaceId: 'workspace-access',
+      documentId: 'document-access',
+      actor: owner,
+      grantee: editor,
+      permission: 'edit',
+      granted: true,
+    });
+    await storage.setMembership({
+      workspaceId: 'workspace-access', actor: owner, member: editor, role: null,
+    });
+    await assert.rejects(storage.saveDocument({
+      workspaceId: 'workspace-access',
+      documentId: 'document-access',
+      actor: editor,
+      mutationId: 'editor-after-membership-revocation',
+      expectedRevision: 2,
+      content: { title: 'Unauthorized' },
+    }), AuthorizationError);
+  } finally {
+    await miniflare.dispose();
+  }
+});
+
+test('D1 privacy retention honors legal holds and purges only eligible documents', async () => {
+  const miniflare = createMiniflare({ DB: 'workspace-platform-d1-privacy-test' });
+
+  try {
+    const database = await miniflare.getD1Database('DB');
+    const storage = createD1Storage(database);
+    await storage.migrate();
+    await storage.createWorkspace({ id: 'workspace-privacy-d1', name: 'Privacy', owner });
+    await storage.saveDocument({
+      workspaceId: 'workspace-privacy-d1',
+      documentId: 'expired-d1',
+      actor: owner,
+      mutationId: 'expired-d1',
+      expectedRevision: null,
+      content: { title: 'Expired' },
+      updatedAt: '2020-01-01T00:00:00.000Z',
+    });
+    await storage.saveDocument({
+      workspaceId: 'workspace-privacy-d1',
+      documentId: 'current-d1',
+      actor: owner,
+      mutationId: 'current-d1',
+      expectedRevision: null,
+      content: { title: 'Current' },
+      updatedAt: '2024-01-06T00:00:00.000Z',
+    });
+    await storage.setPrivacyPolicy({
+      workspaceId: 'workspace-privacy-d1',
+      actor: owner,
+      version: 0,
+      retentionDays: 1,
+      purgeAfterDays: 2,
+      legalHold: false,
+      updatedAt: '2024-01-03T00:00:00.000Z',
+    });
+    await storage.setPrivacyPolicy({
+      workspaceId: 'workspace-privacy-d1',
+      actor: owner,
+      version: 1,
+      retentionDays: 1,
+      purgeAfterDays: 2,
+      legalHold: true,
+      updatedAt: '2024-01-03T00:00:00.000Z',
+    });
+
+    await assert.rejects(storage.runRetention(
+      'workspace-privacy-d1', owner, 2, '2024-01-03T00:00:00.000Z', 25,
+    ), PrivacyPolicyError);
+    await assert.rejects(storage.deleteDocument({
+      workspaceId: 'workspace-privacy-d1', documentId: 'expired-d1', actor: owner,
+      mutationId: 'held-delete-d1', expectedRevision: 1, deletedAt: '2024-01-03T00:00:00.000Z',
+    }), PrivacyPolicyError);
+
+    await storage.setPrivacyPolicy({
+      workspaceId: 'workspace-privacy-d1',
+      actor: owner,
+      version: 2,
+      retentionDays: 1,
+      purgeAfterDays: 2,
+      legalHold: false,
+      updatedAt: '2024-01-03T00:00:00.000Z',
+    });
+    const plan = await storage.runRetention(
+      'workspace-privacy-d1', owner, 3, '2024-01-03T00:00:00.000Z', 25,
+    );
+    assert.deepEqual(plan.candidates.map(({ documentId, action }) => ({ documentId, action })), [
+      { documentId: 'expired-d1', action: 'delete' },
+    ]);
+
+    const purge = await storage.runRetention(
+      'workspace-privacy-d1', owner, 3, '2024-01-06T00:00:00.000Z', 25,
+    );
+    assert.deepEqual(purge.candidates.map(({ documentId, action }) => ({ documentId, action })), [
+      { documentId: 'expired-d1', action: 'purge' },
+    ]);
+    assert.equal(await storage.getDocument('workspace-privacy-d1', 'expired-d1'), null);
+    assert.ok(await storage.getDocument('workspace-privacy-d1', 'current-d1'));
+    const expiredReceipts = await database.prepare(`SELECT COUNT(*) AS count FROM mutation_receipts
+      WHERE workspace_id = ? AND json_extract(result_json, '$.id') = ?`)
+      .bind('workspace-privacy-d1', 'expired-d1').all<{ count: number }>();
+    const currentReceipts = await database.prepare(`SELECT COUNT(*) AS count FROM mutation_receipts
+      WHERE workspace_id = ? AND json_extract(result_json, '$.id') = ?`)
+      .bind('workspace-privacy-d1', 'current-d1').all<{ count: number }>();
+    assert.equal(expiredReceipts.results?.[0]?.count, 0);
+    assert.equal(currentReceipts.results?.[0]?.count, 1);
+  } finally {
+    await miniflare.dispose();
+  }
+});
+
+test('D1 stages and commits migration data, clears retained state, and guards rollback', async () => {
+  const miniflare = createMiniflare({
+    SOURCE: 'workspace-platform-d1-migration-source',
+    TARGET: 'workspace-platform-d1-migration-target',
+  });
+
+  try {
+    const source = createD1Storage(await miniflare.getD1Database('SOURCE'));
+    const targetDatabase = await miniflare.getD1Database('TARGET');
+    const target = createD1Storage(targetDatabase);
+    await source.migrate();
+    await target.migrate();
+    await source.createWorkspace({ id: 'workspace-migration-clean', name: 'Clean', owner });
+    await source.createWorkspace({ id: 'workspace-migration-edited', name: 'Edited', owner });
+    await source.createWorkspace({ id: 'workspace-migration-collision', name: 'Collision', owner });
+    await source.saveDocument({
+      workspaceId: 'workspace-migration-collision',
+      documentId: 'document-global-collision',
+      actor: owner,
+      mutationId: 'source-global-collision',
+      expectedRevision: null,
+      content: { title: 'Source' },
+    });
+    await target.createWorkspace({ id: 'workspace-target-existing', name: 'Existing', owner });
+    await target.saveDocument({
+      workspaceId: 'workspace-target-existing',
+      documentId: 'document-global-collision',
+      actor: owner,
+      mutationId: 'target-global-collision',
+      expectedRevision: null,
+      content: { title: 'Target' },
+    });
+
+    const cleanState = await source.exportMigration(['workspace-migration-clean'], 'operator:test');
+    const changedState = await source.exportMigration(['workspace-migration-edited'], 'operator:test');
+    const collidingState = await source.exportMigration(['workspace-migration-collision'], 'operator:test');
+    const cleanChecksum = stateChecksum(cleanState);
+    const changedChecksum = stateChecksum(changedState);
+    await target.validateMigration(cleanState, 'operator:test');
+    await assert.rejects(
+      target.validateMigration({ ...cleanState, schemaVersion: 9 }, 'operator:test'),
+      MigrationValidationError,
+    );
+    await assert.rejects(target.validateMigration(collidingState, 'operator:test'), RevisionConflictError);
+    await assert.rejects(target.stageMigration({
+      id: 'migration-collision',
+      state: collidingState,
+      checksum: stateChecksum(collidingState),
+      operator: 'operator:test',
+      recordedAt: '2024-01-01T00:00:00.000Z',
+    }), RevisionConflictError);
+    for (const [id, state, checksum] of [
+      ['migration-clean', cleanState, cleanChecksum],
+      ['migration-edited', changedState, changedChecksum],
+    ] as const) {
+      await target.stageMigration({
+        id, state, checksum, operator: 'operator:test', recordedAt: '2024-01-01T00:00:00.000Z',
+      });
+      await target.commitMigration(id, 'operator:test', '2024-01-01T00:00:01.000Z');
+      const saved = await targetDatabase.prepare('SELECT state_json FROM migration_jobs WHERE id = ?')
+        .bind(id).all<{ state_json: string | null }>();
+      assert.equal(saved.results?.[0]?.state_json, null);
+      if (id === 'migration-clean') {
+        await assert.rejects(target.validateMigration(cleanState, 'operator:test'), RevisionConflictError);
+        assert.equal((await target.stageMigration({
+          id, state, checksum, operator: 'operator:test', recordedAt: '2024-01-01T00:00:00.000Z',
+        })).status, 'committed');
+      }
+    }
+
+    await target.saveDocument({
+      workspaceId: 'workspace-migration-edited',
+      documentId: 'edited-after-import',
+      actor: owner,
+      mutationId: 'edited-after-import',
+      expectedRevision: null,
+      content: { title: 'Changed after import' },
+    });
+    await assert.rejects(
+      target.rollbackMigration('migration-edited', 'operator:test', '2024-01-02T00:00:00.000Z'),
+      RevisionConflictError,
+    );
+    assert.ok(await target.getWorkspace('workspace-migration-edited'));
+
+    const rolledBack = await target.rollbackMigration(
+      'migration-clean', 'operator:test', '2024-01-02T00:00:00.000Z',
+    );
+    assert.equal(rolledBack.status, 'rolled-back');
+    assert.equal(await target.getWorkspace('workspace-migration-clean'), null);
+    await assert.rejects(
+      target.commitMigration('migration-clean', 'operator:test', '2024-01-02T00:00:00.000Z'),
+      RevisionConflictError,
+    );
+    const cleared = await targetDatabase.prepare('SELECT state_json FROM migration_jobs WHERE id = ?')
+      .bind('migration-clean').all<{ state_json: string | null }>();
+    assert.equal(cleared.results?.[0]?.state_json, null);
+    const audits = await targetDatabase.prepare(
+      'SELECT action FROM migration_audit WHERE migration_id = ? ORDER BY created_at, id',
+    ).bind('migration-clean').all<{ action: string }>();
+    assert.deepEqual(
+      audits.results?.map((row: { action: string }) => row.action),
+      ['migration.stage', 'migration.commit', 'migration.rollback'],
+    );
+  } finally {
+    await miniflare.dispose();
+  }
+});

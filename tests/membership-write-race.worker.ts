@@ -20,7 +20,7 @@ Atomics.notify(gate, 0);
 Atomics.wait(gate, 1, 0);
 
 try {
-  storage.setMembership({
+  await storage.setMembership({
     workspaceId: 'workspace-1',
     actor: owner,
     member: admin,
@@ -34,5 +34,5 @@ try {
     parentPort.postMessage(error instanceof Error ? error.message : 'unknown failure');
   }
 } finally {
-  storage.close();
+  await storage.close();
 }

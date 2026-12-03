@@ -14,21 +14,21 @@ const admin = { issuer: 'https://identity.example.test/', subject: 'admin' };
 const editor = { issuer: 'https://identity.example.test/', subject: 'editor' };
 const member = { issuer: 'https://identity.example.test/', subject: 'member' };
 
-function setup() {
+async function setup() {
   const db = new DatabaseSync(':memory:');
   const storage = createSqliteStorage(db);
-  storage.migrate();
-  storage.createWorkspace({ id: 'workspace-1', name: 'Research', owner });
+  await storage.migrate();
+  await storage.createWorkspace({ id: 'workspace-1', name: 'Research', owner });
   return { db, storage };
 }
 
-test('enforces role boundaries and requires an explicit grant for admin content access', () => {
-  const { storage } = setup();
-  storage.setMembership({ workspaceId: 'workspace-1', actor: owner, member: admin, role: 'admin' });
-  storage.setMembership({ workspaceId: 'workspace-1', actor: owner, member: editor, role: 'editor' });
-  storage.setMembership({ workspaceId: 'workspace-1', actor: owner, member, role: 'member' });
+test('enforces role boundaries and requires an explicit grant for admin content access', async () => {
+  const { storage } = await setup();
+  await storage.setMembership({ workspaceId: 'workspace-1', actor: owner, member: admin, role: 'admin' });
+  await storage.setMembership({ workspaceId: 'workspace-1', actor: owner, member: editor, role: 'editor' });
+  await storage.setMembership({ workspaceId: 'workspace-1', actor: owner, member, role: 'member' });
 
-  assert.throws(() => storage.saveDocument({
+  await assert.rejects(() => storage.saveDocument({
     workspaceId: 'workspace-1',
     documentId: 'member-created',
     actor: member,
@@ -37,7 +37,7 @@ test('enforces role boundaries and requires an explicit grant for admin content 
     content: { title: 'Not allowed' },
   }), AuthorizationError);
 
-  const draft = storage.saveDocument({
+  const draft = await storage.saveDocument({
     workspaceId: 'workspace-1',
     documentId: 'editor-created',
     actor: editor,
@@ -46,26 +46,26 @@ test('enforces role boundaries and requires an explicit grant for admin content 
     content: { title: 'Private draft' },
   });
   assert.equal(draft.revision, 1);
-  assert.equal(storage.getReadableDocument('workspace-1', 'editor-created', editor, 'draft')?.id, 'editor-created');
-  assert.equal(storage.getReadableDocument('workspace-1', 'editor-created', member, 'draft'), null);
-  assert.equal(storage.getReadableDocument('workspace-1', 'editor-created', admin, 'draft'), null);
+  assert.equal((await storage.getReadableDocument('workspace-1', 'editor-created', editor, 'draft'))?.id, 'editor-created');
+  assert.equal(await storage.getReadableDocument('workspace-1', 'editor-created', member, 'draft'), null);
+  assert.equal(await storage.getReadableDocument('workspace-1', 'editor-created', admin, 'draft'), null);
 
-  assert.throws(() => storage.publishDocument({
+  await assert.rejects(() => storage.publishDocument({
     workspaceId: 'workspace-1',
     documentId: 'editor-created',
     actor: editor,
     revision: 1,
   }), AuthorizationError);
-  storage.publishDocument({
+  await storage.publishDocument({
     workspaceId: 'workspace-1',
     documentId: 'editor-created',
     actor: admin,
     revision: 1,
   });
-  assert.deepEqual(storage.getReadableDocument('workspace-1', 'editor-created', member, 'published')?.content,
+  assert.deepEqual((await storage.getReadableDocument('workspace-1', 'editor-created', member, 'published'))?.content,
     { title: 'Private draft' });
-  assert.equal(storage.getReadableDocument('workspace-1', 'editor-created', admin, 'published'), null);
-  storage.saveDocument({
+  assert.equal(await storage.getReadableDocument('workspace-1', 'editor-created', admin, 'published'), null);
+  await storage.saveDocument({
     workspaceId: 'workspace-1',
     documentId: 'editor-created',
     actor: editor,
@@ -73,18 +73,18 @@ test('enforces role boundaries and requires an explicit grant for admin content 
     expectedRevision: 1,
     content: { title: 'Updated draft' },
   });
-  assert.deepEqual(storage.getReadableDocument('workspace-1', 'editor-created', member, 'published')?.content,
+  assert.deepEqual((await storage.getReadableDocument('workspace-1', 'editor-created', member, 'published'))?.content,
     { title: 'Private draft' });
-  storage.publishDocument({
+  await storage.publishDocument({
     workspaceId: 'workspace-1',
     documentId: 'editor-created',
     actor: admin,
     revision: 2,
   });
-  assert.deepEqual(storage.getReadableDocument('workspace-1', 'editor-created', member, 'published')?.content,
+  assert.deepEqual((await storage.getReadableDocument('workspace-1', 'editor-created', member, 'published'))?.content,
     { title: 'Updated draft' });
 
-  storage.grantDocumentAccess({
+  await storage.grantDocumentAccess({
     workspaceId: 'workspace-1',
     documentId: 'editor-created',
     actor: owner,
@@ -92,13 +92,13 @@ test('enforces role boundaries and requires an explicit grant for admin content 
     permission: 'read',
     granted: true,
   });
-  assert.equal(storage.getReadableDocument('workspace-1', 'editor-created', admin, 'published')?.id, 'editor-created');
-  storage.close();
+  assert.equal((await storage.getReadableDocument('workspace-1', 'editor-created', admin, 'published'))?.id, 'editor-created');
+  await storage.close();
 });
 
-test('saves independent documents without advancing unrelated revisions', () => {
-  const { storage } = setup();
-  storage.saveDocument({
+test('saves independent documents without advancing unrelated revisions', async () => {
+  const { storage } = await setup();
+  await storage.saveDocument({
     workspaceId: 'workspace-1',
     documentId: 'document-a',
     actor: owner,
@@ -106,7 +106,7 @@ test('saves independent documents without advancing unrelated revisions', () => 
     expectedRevision: null,
     content: { value: 'A1' },
   });
-  storage.saveDocument({
+  await storage.saveDocument({
     workspaceId: 'workspace-1',
     documentId: 'document-b',
     actor: owner,
@@ -114,7 +114,7 @@ test('saves independent documents without advancing unrelated revisions', () => 
     expectedRevision: null,
     content: { value: 'B1' },
   });
-  storage.saveDocument({
+  await storage.saveDocument({
     workspaceId: 'workspace-1',
     documentId: 'document-a',
     actor: owner,
@@ -123,17 +123,17 @@ test('saves independent documents without advancing unrelated revisions', () => 
     content: { value: 'A2' },
   });
 
-  assert.equal(storage.getDocument('workspace-1', 'document-a')?.revision, 2);
-  assert.equal(storage.getDocument('workspace-1', 'document-b')?.revision, 1);
-  assert.deepEqual(storage.getDocument('workspace-1', 'document-b')?.content, { value: 'B1' });
-  storage.close();
+  assert.equal((await storage.getDocument('workspace-1', 'document-a'))?.revision, 2);
+  assert.equal((await storage.getDocument('workspace-1', 'document-b'))?.revision, 1);
+  assert.deepEqual((await storage.getDocument('workspace-1', 'document-b'))?.content, { value: 'B1' });
+  await storage.close();
 });
 
-test('stores invitation hashes, requires verified-email match, expires, and rejects replay', () => {
-  const { db, storage } = setup();
+test('stores invitation hashes, requires verified-email match, expires, and rejects replay', async () => {
+  const { db, storage } = await setup();
   const createdAt = '2030-01-01T00:00:00.000Z';
   const token = 'an-unpredictable-invitation-token-with-32-plus-characters';
-  const invitation = storage.createInvitation({
+  const invitation = await storage.createInvitation({
     id: 'invite-1',
     workspaceId: 'workspace-1',
     actor: owner,
@@ -147,7 +147,7 @@ test('stores invitation hashes, requires verified-email match, expires, and reje
   assert.equal('token' in invitation, false);
   const storedToken = db.prepare('SELECT token_hash FROM invitations WHERE id = ?').get('invite-1');
   assert.notEqual(storedToken?.token_hash, token);
-  assert.throws(() => storage.acceptInvitation({
+  await assert.rejects(() => storage.acceptInvitation({
     invitationId: invitation.id,
     actor: member,
     verifiedEmail: 'someone.else@example.test',
@@ -155,15 +155,15 @@ test('stores invitation hashes, requires verified-email match, expires, and reje
     acceptedAt: '2030-01-02T00:00:00.000Z',
   }), InvitationRejectedError);
 
-  assert.equal(storage.acceptInvitation({
+  assert.equal((await storage.acceptInvitation({
     invitationId: invitation.id,
     actor: member,
     verifiedEmail: 'new.member@example.test',
     token,
     acceptedAt: '2030-01-02T00:00:00.000Z',
-  }).role, 'member');
+  })).role, 'member');
 
-  assert.throws(() => storage.acceptInvitation({
+  await assert.rejects(() => storage.acceptInvitation({
     invitationId: invitation.id,
     actor: member,
     verifiedEmail: 'new.member@example.test',
@@ -171,8 +171,8 @@ test('stores invitation hashes, requires verified-email match, expires, and reje
     acceptedAt: '2030-01-02T00:00:00.000Z',
   }), InvitationRejectedError);
 
-  storage.setMembership({ workspaceId: 'workspace-1', actor: owner, member, role: null });
-  const renewed = storage.createInvitation({
+  await storage.setMembership({ workspaceId: 'workspace-1', actor: owner, member, role: null });
+  const renewed = await storage.createInvitation({
     id: 'invite-renewed',
     workspaceId: 'workspace-1',
     actor: owner,
@@ -181,15 +181,15 @@ test('stores invitation hashes, requires verified-email match, expires, and reje
     token: 'renewed-unpredictable-invitation-token-with-32-plus-chars',
     createdAt: '2030-01-03T00:00:00.000Z',
   });
-  assert.equal(storage.acceptInvitation({
+  assert.equal((await storage.acceptInvitation({
     invitationId: renewed.id,
     actor: member,
     verifiedEmail: 'NEW.MEMBER@example.test',
     token: 'renewed-unpredictable-invitation-token-with-32-plus-chars',
     acceptedAt: '2030-01-04T00:00:00.000Z',
-  }).active, true);
+  })).active, true);
 
-  const expired = storage.createInvitation({
+  const expired = await storage.createInvitation({
     id: 'invite-expired',
     workspaceId: 'workspace-1',
     actor: owner,
@@ -198,18 +198,18 @@ test('stores invitation hashes, requires verified-email match, expires, and reje
     token: 'another-unpredictable-invitation-token-with-enough-entropy',
     createdAt,
   });
-  assert.throws(() => storage.acceptInvitation({
+  await assert.rejects(() => storage.acceptInvitation({
     invitationId: expired.id,
     actor: editor,
     verifiedEmail: 'expired@example.test',
     token: 'another-unpredictable-invitation-token-with-enough-entropy',
     acceptedAt: '2030-01-08T00:00:00.000Z',
   }), InvitationRejectedError);
-  storage.close();
+  await storage.close();
 });
 
-test('keeps document mutations idempotent and rejects a reused ID with different content', () => {
-  const { storage } = setup();
+test('keeps document mutations idempotent and rejects a reused ID with different content', async () => {
+  const { storage } = await setup();
   const initial = {
     workspaceId: 'workspace-1',
     documentId: 'document-1',
@@ -218,32 +218,32 @@ test('keeps document mutations idempotent and rejects a reused ID with different
     expectedRevision: null,
     content: { a: 1, b: 2 },
   };
-  const saved = storage.saveDocument(initial);
-  const replay = storage.saveDocument({ ...initial, content: { b: 2, a: 1 } });
+  const saved = await storage.saveDocument(initial);
+  const replay = await storage.saveDocument({ ...initial, content: { b: 2, a: 1 } });
   assert.deepEqual(replay, saved);
-  assert.equal(storage.listAudit('workspace-1').filter(({ action }) => action === 'document.save').length, 1);
+  assert.equal((await storage.listAudit('workspace-1')).filter(({ action }) => action === 'document.save').length, 1);
 
-  assert.throws(() => storage.saveDocument({ ...initial, content: { a: 9 } }), MutationReplayError);
-  assert.throws(() => storage.saveDocument({
+  await assert.rejects(() => storage.saveDocument({ ...initial, content: { a: 9 } }), MutationReplayError);
+  await assert.rejects(() => storage.saveDocument({
     ...initial,
     mutationId: 'stale-mutation',
     expectedRevision: 0,
     content: { title: 'stale' },
   }), RevisionConflictError);
-  storage.close();
+  await storage.close();
 });
 
-test('prevents concurrent demotion of all active administrators', () => {
-  const { storage } = setup();
+test('prevents concurrent demotion of all active administrators', async () => {
+  const { storage } = await setup();
   const secondAdmin = { issuer: admin.issuer, subject: 'admin-2' };
-  storage.setMembership({ workspaceId: 'workspace-1', actor: owner, member: admin, role: 'admin' });
-  storage.setMembership({ workspaceId: 'workspace-1', actor: owner, member: secondAdmin, role: 'admin' });
+  await storage.setMembership({ workspaceId: 'workspace-1', actor: owner, member: admin, role: 'admin' });
+  await storage.setMembership({ workspaceId: 'workspace-1', actor: owner, member: secondAdmin, role: 'admin' });
 
-  storage.setMembership({ workspaceId: 'workspace-1', actor: owner, member: admin, role: 'member' });
-  assert.throws(
+  await storage.setMembership({ workspaceId: 'workspace-1', actor: owner, member: admin, role: 'member' });
+  await assert.rejects(
     () => storage.setMembership({ workspaceId: 'workspace-1', actor: owner, member: secondAdmin, role: 'member' }),
     AuthorizationError,
   );
-  assert.equal(storage.getMembership('workspace-1', secondAdmin)?.role, 'admin');
-  storage.close();
+  assert.equal((await storage.getMembership('workspace-1', secondAdmin))?.role, 'admin');
+  await storage.close();
 });

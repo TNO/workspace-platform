@@ -1,18 +1,21 @@
 :root {
   color-scheme: light;
   --mm-primary-color: #00796b;
+  --mm-primary-color-dark: #00695c;
   --mm-error-color: #c62828;
   --mm-text-on-primary: var(--mm-button-text);
 }
 [data-theme=dark] {
   color-scheme: dark;
   --mm-primary-color: #80cbc4;
+  --mm-primary-color-dark: #a7dfd9;
   --mm-error-color: #ef5350;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     color-scheme: dark;
     --mm-primary-color: #80cbc4;
+    --mm-primary-color-dark: #a7dfd9;
     --mm-error-color: #ef5350;
   }
 }
@@ -26,6 +29,7 @@ body {
 }
 
 .platform-container {
+  box-sizing: border-box;
   width: 100%;
   max-width: 64rem;
   margin: 0 auto;
@@ -123,7 +127,9 @@ body {
 .account-page dd { margin: 0.25rem 0 1rem; overflow-wrap: anywhere; }
 .administration { margin-top: 2rem; }
 .admin-note { color: var(--mm-text-secondary); }
-.admin-tabs { display: flex; gap: 0.5rem; margin: 1.5rem 0; border-bottom: 1px solid var(--mm-border-color); }
+.admin-tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 1.5rem 0; border-bottom: 1px solid var(--mm-border-color); }
+.admin-tabs .btn-flat { max-width: 100%; padding: 0.65rem 0.9rem; line-height: 1.4; transition: none; }
+.admin-tabs .waves-ripple { display: none; }
 .admin-tabs [aria-selected=true] { background: var(--mm-primary-color); color: var(--mm-text-on-primary); }
 .admin-search { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin: 1.5rem 0; }
 .admin-search .row { flex: 1 1 18rem; margin: 0; }
@@ -141,6 +147,12 @@ body {
 .user-identifiers summary { margin-top: 0.5rem; cursor: pointer; color: var(--mm-text-secondary); }
 .admin-pagination { align-items: center; }
 .admin-pagination > span { margin-right: auto; }
+.workspace-tools { margin-top: 2rem; }
+.workspace-tools section { margin-top: 2rem; }
+.workspace-tools form { max-width: 42rem; }
+.workspace-tools form + button { margin-top: 0.75rem; }
+.workspace-tools li, .invitation-secret { margin: 0.75rem 0; overflow-wrap: anywhere; }
+.invitation-secret output { display: block; user-select: all; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; background: var(--mm-surface-color); }
 .error { color: var(--mm-error-color); }
 .conflict button { margin: 0.5rem 0.5rem 0.5rem 0; }

@@ -10,7 +10,7 @@ The framework preserves standalone public GitHub Pages and offline consumers. St
 
 ## Development
 
-Requirements: Node.js 22.5+ and pnpm 10+.
+Requirements: Node.js 22.13+ and pnpm 10+. Node.js 24 LTS is used by CI and Docker.
 
 ```sh
 pnpm install
@@ -28,9 +28,34 @@ Synthetic identities and an intercepted OIDC provider keep the tests independent
 of Auth0, `.env`, the local API, and existing user data. Desktop/light and
 mobile/dark cases cover advisory presence, conflict comparison and explicit
 resolution, in-flight edits, revocation, and safe access/role refresh.
-They do not test the live Auth0 service. CI installs Chromium and runs this suite.
+Administration cases also cover invitations, directory/sharing, independent
+forks, privacy confirmation, account export and localization. They do not test
+the live Auth0 service. CI installs Chromium and runs this suite.
 
-Wrangler is a project-local development dependency and can be run with `pnpm exec wrangler`. This enables the CLI only; the D1 Worker configuration and Cloudflare resources remain part of task 0011 and are not created by this setup.
+Wrangler is a project-local development dependency, available with
+`pnpm exec wrangler`. The optional D1/Worker template is implemented locally;
+approved remote staging and Pilot acceptance remain pending. No Cloudflare
+resources are created by installation or local verification.
+
+### Deployment profiles and operations
+
+SQLite remains the default local provider. All storage operations are asynchronous;
+Node/PostgreSQL and Cloudflare/D1 use the same storage contract and API.
+Standalone browser builds have no server/provider dependency.
+
+- [Cloudflare D1 and Worker](docs/deployment/cloudflare-d1.md): local tests,
+  static/API routing and explicit remote/jurisdiction acceptance gates.
+- [Node, PostgreSQL and Docker](docs/deployment/node-postgresql.md): isolated
+  runtime configuration, container startup and backup/restore.
+- [Privacy and retention](docs/deployment/privacy.md): separately authorized
+  policy, legal holds, bounded cleanup, own-metadata export and restore limits.
+- [Encrypted migration and exit](docs/deployment/migration.md): operator policy,
+  mapping, dry-run, staging, resume, cutover and conservative rollback.
+
+`POSTGRES_INTEGRATION=1 pnpm test` requires Docker and exercises the real
+PostgreSQL provider, backup/restore and D1 round trips in a disposable container.
+Without that flag the PostgreSQL integration cases are explicitly skipped.
+CI enables them and also runs a local Wrangler deployment dry-run.
 
 The demo runs without an API: it imports and exports versioned workspace JSON in browser storage, retains backups before replacement or reset, and can accept consumer-supplied import adapters. Its crime-script adapter preserves the complete `schemaVersion: 3` model as opaque workspace content without adding crime-script types to the framework contract. No deployment, identity tenant, paid resource, or package publication is configured by this repository.
 
@@ -55,7 +80,7 @@ The local JSON envelope is intentionally small; `content` is opaque to the frame
 
 The API exposes an injectable Hono router via `createWorkspaceApi({ storage, verifier, cursorSecret })` and a loopback-only development HTTP listener. Configure the OIDC verifier with a trusted issuer, audience, and HTTPS JWKS URL. The cursor secret must be at least 32 bytes and is deployment-managed; rotating it invalidates existing sync cursors.
 
-The managed routes cover workspace creation and metadata, membership/invitation management, document saves and deletion, publication, and snapshot/delta sync under `/api/v1/`. Document writes use per-document revisions and mutation IDs; access is rechecked in the SQLite transaction. Invitation secrets are returned only on creation, stored as hashes, and never written to audit entries. The standalone demo continues to use browser storage without these routes.
+The managed routes cover workspace creation and metadata, membership/invitation management, document saves and deletion, publication, and snapshot/delta sync under `/api/v1/`. Document writes use per-document revisions and mutation IDs; access is rechecked atomically by the provider. Invitation secrets are returned only on creation, stored as hashes, and never written to audit entries. Authenticated API responses use `Cache-Control: no-store`. The standalone demo continues to use browser storage without these routes.
 
 In-instance federation is opt-in. Workspace owners can list workspace metadata in the directory and offer published documents to another workspace; recipient administrators must accept before members can read them. Recipient administrators can request documents from listed workspaces, but source-owner approval and recipient acceptance are still required. Received documents are read-only references to the current published revision; withdrawal or revocation removes access. They are separate from the workspace snapshot and delta feed: clients must refetch `/api/v1/workspaces/:workspaceId/received` to observe source updates or withdrawals and discard stale copies. An owner may explicitly allow an independent fork, which survives revocation. No received document can be re-shared directly.
 
@@ -109,6 +134,12 @@ Open **http://127.0.0.1:5176/admin/** directly, or use **Administration** from t
 platform, generic app, or account menu. The administration area provides searchable,
 paginated user and workspace lists, workspace membership roles/status, role
 assignment/removal, and workspace creation with initial-manager assignment.
+Workspace settings add keyboard-accessible invitation, directory/sharing,
+privacy/retention and audit tabs. One-time invitation tokens are dismissed on
+leaving their tab or workspace; acceptance uses a verified email via Account
+details. The account page also provides the private own-metadata download.
+Privacy mutation requires separately configured privacy-operator capability
+as well as active workspace owner/admin membership.
 Workspace owners cannot be reassigned here, and existing last-admin safeguards
 remain enforced.
 
@@ -175,7 +206,12 @@ The generic editor preserves unsaved text on a revision conflict and requires an
 explicit choice before retrying against the latest revision or discarding edits.
 Presence is advisory and expires after one minute. Access-change notifications
 disable saving until access is refreshed. This is a development test surface,
-not the complete administration SPA, PAX integration, or an approved deployment.
+not a PAX integration or an approved deployment.
+
+Shared copy uses an English fallback catalog. Set public `UI_LOCALE` and
+`UI_MESSAGES_JSON` (English source messages mapped to translations) in the Node
+or Worker configuration to localize it. The document language and date locale
+follow that configuration. These values are public: never put secrets in them.
 
 ## Decisions and security
 

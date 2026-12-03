@@ -1,0 +1,11 @@
+# Local test values only. Copy to .dev.vars and replace every example value.
+OIDC_ISSUER=https://identity.example.test/
+OIDC_CLIENT_ID=local-test-client
+OIDC_AUDIENCE=local-test-audience
+# CURSOR_SECRET must be a distinct random value of at least 32 bytes.
+# CURSOR_SECRET=
+PLATFORM_ADMIN_SUBJECTS=[]
+PRIVACY_OPERATORS_JSON=[]
+WORKSPACE_CREATION_POLICY=authenticated
+UI_LOCALE=en
+UI_MESSAGES_JSON={}

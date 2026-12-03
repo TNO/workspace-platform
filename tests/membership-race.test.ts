@@ -11,22 +11,22 @@ test('allows only one concurrent removal when two administrators remain', async 
   const directory = mkdtempSync(join(tmpdir(), 'workspace-platform-admin-race-'));
   const databasePath = join(directory, 'workspace.sqlite');
   const storage = createSqliteStorage(new DatabaseSync(databasePath));
-  storage.migrate();
+  await storage.migrate();
   const owner = { issuer: 'https://identity.example.test/', subject: 'owner' };
-  storage.createWorkspace({ id: 'workspace-1', name: 'Research', owner });
-  storage.setMembership({
+  await storage.createWorkspace({ id: 'workspace-1', name: 'Research', owner });
+  await storage.setMembership({
     workspaceId: 'workspace-1',
     actor: owner,
     member: { issuer: owner.issuer, subject: 'admin-1' },
     role: 'admin',
   });
-  storage.setMembership({
+  await storage.setMembership({
     workspaceId: 'workspace-1',
     actor: owner,
     member: { issuer: owner.issuer, subject: 'admin-2' },
     role: 'admin',
   });
-  storage.close();
+  await storage.close();
 
   const gate = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT * 2);
   const workers = ['admin-1', 'admin-2'].map((subject) => new Worker(
@@ -50,11 +50,10 @@ test('allows only one concurrent removal when two administrators remain', async 
   try {
     assert.deepEqual((await Promise.all(outcomes)).sort(), ['rejected', 'updated']);
     const result = createSqliteStorage(new DatabaseSync(databasePath));
-    const activeAdmins = ['admin-1', 'admin-2'].filter((subject) =>
-      result.getMembership('workspace-1', { issuer: owner.issuer, subject })?.active
-      && result.getMembership('workspace-1', { issuer: owner.issuer, subject })?.role === 'admin');
-    assert.equal(activeAdmins.length, 1);
-    result.close();
+    const activeAdmins = await Promise.all(['admin-1', 'admin-2'].map(subject =>
+      result.getMembership('workspace-1', { issuer: owner.issuer, subject })));
+    assert.equal(activeAdmins.filter(membership => membership?.active && membership.role === 'admin').length, 1);
+    await result.close();
   } finally {
     await Promise.all(workers.map((worker) => worker.terminate()));
     rmSync(databasePath);

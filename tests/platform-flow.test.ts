@@ -8,7 +8,7 @@ test('a signed-in user creates a managed workspace, imports documents and explic
   const owner = { issuer: 'https://tenant.example.test/', subject: 'owner' };
   const editor = { issuer: owner.issuer, subject: 'editor' };
   const storage = createSqliteStorage(new DatabaseSync(':memory:'));
-  storage.migrate();
+  await storage.migrate();
   const api = createWorkspaceApi({
     storage, cursorSecret: 'test-secret-with-more-than-thirty-two-bytes',
     verifier: { async verify(token) { return token === 'owner' ? owner : editor; } },
@@ -24,7 +24,7 @@ test('a signed-in user creates a managed workspace, imports documents and explic
     workspaces: Array<{ id: string; role: string }>;
   };
   assert.deepEqual(me.workspaces.map(({ id, role }) => ({ id, role })), [{ id: workspace.id, role: 'owner' }]);
-  storage.setMembership({ workspaceId: workspace.id, actor: owner, member: editor, role: 'editor' });
+  await storage.setMembership({ workspaceId: workspace.id, actor: owner, member: editor, role: 'editor' });
   const imported = await request(`/api/v1/workspaces/${workspace.id}/collections`, 'owner', 'POST', {
     documents: [{ title: 'First', steps: [] }, { title: 'Second' }],
   });
@@ -48,7 +48,7 @@ test('a signed-in user creates a managed workspace, imports documents and explic
   assert.equal(readable[0]?.permission, 'edit');
   assert.equal((await request(`/api/v1/workspaces/${workspace.id}/documents/${document.id}`, 'editor',
     'PUT', { expectedRevision: 1, mutationId: 'edit', content: { title: 'Edited' } })).status, 200);
-  storage.grantDocumentAccess({
+  await storage.grantDocumentAccess({
     workspaceId: workspace.id, documentId: document.id, actor: owner,
     grantee: editor, permission: 'edit', granted: false,
   });
@@ -57,12 +57,12 @@ test('a signed-in user creates a managed workspace, imports documents and explic
   const invalidImport = await request(`/api/v1/workspaces/${workspace.id}/collections`, 'owner', 'POST',
     { documents: Array.from({ length: 101 }, () => ({})) });
   assert.equal(invalidImport.status, 400);
-  assert.equal(storage.listWorkspaceDocuments(workspace.id, owner).length, 2);
-  storage.setMembership({ workspaceId: workspace.id, actor: owner, member: editor, role: null });
+  assert.equal((await storage.listWorkspaceDocuments(workspace.id, owner)).length, 2);
+  await storage.setMembership({ workspaceId: workspace.id, actor: owner, member: editor, role: null });
   assert.deepEqual((await (await request('/api/v1/me', 'editor')).json() as {
     workspaces: unknown[];
   }).workspaces, []);
   assert.equal((await request(`/api/v1/workspaces/${workspace.id}/collections`, 'editor', 'POST',
     { documents: [{}] })).status, 404);
-  storage.close();
+  await storage.close();
 });

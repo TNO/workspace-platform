@@ -9,15 +9,15 @@ test('presence expires and does not change document authorization or revision co
   const editor = { issuer: owner.issuer, subject: 'editor' };
   const member = { issuer: owner.issuer, subject: 'member' };
   const storage = createSqliteStorage(new DatabaseSync(':memory:'));
-  storage.migrate();
-  storage.createWorkspace({ id: 'workspace', name: 'Workspace', owner });
-  storage.setMembership({ workspaceId: 'workspace', actor: owner, member: editor, role: 'editor' });
-  storage.setMembership({ workspaceId: 'workspace', actor: owner, member, role: 'member' });
-  storage.saveDocument({
+  await storage.migrate();
+  await storage.createWorkspace({ id: 'workspace', name: 'Workspace', owner });
+  await storage.setMembership({ workspaceId: 'workspace', actor: owner, member: editor, role: 'editor' });
+  await storage.setMembership({ workspaceId: 'workspace', actor: owner, member, role: 'member' });
+  await storage.saveDocument({
     workspaceId: 'workspace', documentId: 'document', actor: owner,
     mutationId: 'initial', expectedRevision: null, content: { value: 'initial' },
   });
-  storage.grantDocumentAccess({
+  await storage.grantDocumentAccess({
     workspaceId: 'workspace', documentId: 'document', actor: owner,
     grantee: editor, permission: 'edit', granted: true,
   });
@@ -67,13 +67,13 @@ test('presence expires and does not change document authorization or revision co
     content: unknown;
   }).content, { value: 'newer' });
 
-  storage.grantDocumentAccess({
+  await storage.grantDocumentAccess({
     workspaceId: 'workspace', documentId: 'document', actor: owner,
     grantee: editor, permission: 'edit', granted: false,
   });
   assert.deepEqual(await (await request(presence, 'owner')).json(), []);
   assert.equal((await request(presence, 'editor', 'POST')).status, 404);
-  storage.grantDocumentAccess({
+  await storage.grantDocumentAccess({
     workspaceId: 'workspace', documentId: 'document', actor: owner,
     grantee: editor, permission: 'edit', granted: true,
   });
@@ -85,5 +85,5 @@ test('presence expires and does not change document authorization or revision co
   assert.equal((await request(document, 'editor', 'PUT', {
     mutationId: 'after-expiry', expectedRevision: 2, content: { value: 'saved without presence' },
   })).status, 200);
-  storage.close();
+  await storage.close();
 });

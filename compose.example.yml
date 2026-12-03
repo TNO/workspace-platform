@@ -1,0 +1,46 @@
+services:
+  postgres:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: workspace
+      POSTGRES_USER: workspace
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a local-only POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U workspace -d workspace"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  app:
+    build: .
+    environment:
+      PORT: "8787"
+      DATABASE_PROVIDER: postgres
+      DATABASE_URL: postgresql://workspace:${POSTGRES_PASSWORD}@postgres:5432/workspace
+      AUTH0_DOMAIN: ${AUTH0_DOMAIN:-}
+      AUTH0_CLIENT_ID: ${AUTH0_CLIENT_ID:-}
+      AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+      OIDC_USERINFO_URL: ${OIDC_USERINFO_URL:-}
+      CURSOR_SECRET: ${CURSOR_SECRET:?Set a private CURSOR_SECRET in .env}
+      PLATFORM_ADMIN_SUBJECTS: ${PLATFORM_ADMIN_SUBJECTS:-[]}
+      PRIVACY_OPERATORS_JSON: ${PRIVACY_OPERATORS_JSON:-[]}
+      UI_LOCALE: ${UI_LOCALE:-en}
+      UI_MESSAGES_JSON: ${UI_MESSAGES_JSON:-}
+      WORKSPACE_CREATION_POLICY: ${WORKSPACE_CREATION_POLICY:-authenticated}
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - workspace-data:/app/.local
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  workspace-data:

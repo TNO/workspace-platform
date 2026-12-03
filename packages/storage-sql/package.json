@@ -1,0 +1,25 @@
+{
+  "name": "@workspace-platform/storage-sql",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/engine.ts",
+      "import": "./src/engine.ts"
+    },
+    "./migrations": {
+      "types": "./src/migrations.ts",
+      "import": "./src/migrations.ts"
+    },
+    "./database": {
+      "types": "./src/database.ts",
+      "import": "./src/database.ts"
+    }
+  },
+  "dependencies": {
+    "@workspace-platform/contracts": "workspace:*",
+    "@workspace-platform/migration": "workspace:*",
+    "@workspace-platform/storage-contract": "workspace:*"
+  }
+}

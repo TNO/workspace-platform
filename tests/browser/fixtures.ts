@@ -8,16 +8,21 @@ import { createSqliteStorage } from '../../packages/storage-sqlite/src/index.js'
 const issuer = 'https://identity.example.test/';
 const origin = 'http://127.0.0.1:5180';
 const actors = {
-  owner: { issuer, subject: 'owner' },
-  editor: { issuer, subject: 'editor' },
+  owner: { issuer, subject: 'owner', verifiedEmail: 'owner@example.test' },
+  editor: { issuer, subject: 'editor', verifiedEmail: 'editor@example.test' },
 };
 type Actor = keyof typeof actors;
 
 async function createFixture() {
   const storage = createSqliteStorage(new DatabaseSync(':memory:'));
-  storage.migrate();
+  await storage.migrate();
+  let serverOffset = 0;
+  let locale = 'en';
+  let messages: Record<string, string> = {};
   const api = createWorkspaceApi({
     storage, cursorSecret: 'browser-fixture-secret-at-least-thirty-two-bytes',
+    privacyOperators: [actors.owner],
+    now: () => new Date(Date.now() + serverOffset).toISOString(),
     verifier: { async verify(token) {
       if (token !== 'owner' && token !== 'editor') throw new InvalidAccessTokenError();
       return actors[token];
@@ -25,6 +30,7 @@ async function createFixture() {
   });
   api.get('/api/v1/config', context => context.json({
     configured: true, issuer, clientId: 'browser-fixture', audience: 'browser-api',
+    locale, messages,
   }));
   async function request<T>(path: string, actor: Actor = 'owner', method = 'GET', body?: unknown): Promise<T> {
     const response = await api.request(`/api/v1${path}`, {
@@ -47,6 +53,8 @@ async function createFixture() {
   await grant('edit', true);
   return {
     api, storage, request, workspacePath: path, workspaceId: workspace.id, documentPath,
+    advanceServerTime: (milliseconds: number) => { serverOffset += milliseconds; },
+    configureUi: (language: string, catalog: Record<string, string>) => { locale = language; messages = catalog; },
     grant,
     read: () => request<DocumentRecord>(`${documentPath}?visibility=draft`),
     save: (revision: number, notes: string, actor: Actor = 'owner') => request<DocumentRecord>(documentPath, actor, 'PUT', {
@@ -103,7 +111,7 @@ export const test = base.extend<{ workspace: Omit<Fixture, 'storage' | 'api'> & 
       expect(browserErrors).toEqual([]);
     } finally {
       await Promise.all(contexts.map(context => context.close()));
-      fixture.storage.close();
+      await fixture.storage.close();
     }
   },
 });

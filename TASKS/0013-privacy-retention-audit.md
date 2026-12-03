@@ -1,11 +1,11 @@
 # 0013 Privacy, retention, and audit
 
-Status: blocked
+Status: done
 Priority: high
 Subsystem: privacy
 Depends on: 0003, 0005, 0006
-Owner: unassigned
-Agent: unassigned
+Owner: Copilot
+Agent: Copilot
 
 ## Context
 Implement privacy operations, retention controls, and useful audit records while minimizing sensitive data collection.
@@ -22,3 +22,5 @@ Implement privacy operations, retention controls, and useful audit records while
 
 ## Agent Notes
 - Blocked pending authorized decisions on retention duration, legal-hold policy, GDPR/legal roles, and organizational policy mapping. These are explicitly left open in the task and must not be inferred by implementation.
+- 2026-12-03: User authorized configurable technical mechanisms, with destructive operations disabled until an operator explicitly configures policy and organizational acceptance remaining pending. Implementing without assigning GDPR/legal roles, official classifications, or default retention durations. API/browser, real provider-contract, and operator export/migration/restore test seams were approved.
+- 2026-12-03: Implemented separately configured privacy operators, versioned workspace policy, explicit 25-document retention batches, deletion/purge legal holds, document-scoped receipt cleanup, scoped contentless audit and bounded own-metadata export across providers. Defaults do not enable retention or purge. `tests/privacy-workflows.test.ts`, provider tests and `tests/migration-storage.test.ts` cover authorization, expiry/grace, holds and post-deletion restore followed by purge without resurrection. `docs/deployment/privacy.md` states database/operator, external backup, WAL/media and old-backup restore limitations. This completes technical controls only: durations, GDPR/legal roles, audit/backup retention and organizational acceptance still require authorized decisions.

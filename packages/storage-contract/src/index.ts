@@ -247,7 +247,60 @@ export interface AuditEntry {
   createdAt: string;
 }
 
-export interface WorkspaceStorage {
+export interface WorkspacePrivacyPolicy {
+  workspaceId: string;
+  version: number;
+  retentionDays: number | null;
+  purgeAfterDays: number | null;
+  legalHold: boolean;
+}
+
+export interface SetWorkspacePrivacyPolicy extends WorkspacePrivacyPolicy {
+  actor: IdentityKey;
+  updatedAt: string;
+}
+
+export interface RetentionPlan {
+  workspaceId: string;
+  policyVersion: number;
+  evaluatedAt: string;
+  legalHold: boolean;
+  configured: boolean;
+  candidates: Array<{ documentId: string; revision: number; action: 'delete' | 'purge' }>;
+  hasMore: boolean;
+}
+
+export interface PersonalDataExport {
+  formatVersion: 1;
+  exportedAt: string;
+  account: UserRecord;
+  workspaces: ManagedWorkspace[];
+}
+
+export type MigrationTable = 'identities' | 'workspaces' | 'memberships' | 'documents'
+  | 'document_revisions' | 'document_grants' | 'shares' | 'audit_log' | 'workspace_privacy';
+export type MigrationRow = Record<string, string | number | null>;
+
+export interface MigrationState {
+  schemaVersion: number;
+  tables: Record<MigrationTable, MigrationRow[]>;
+}
+
+export interface MigrationReceipt {
+  id: string;
+  checksum: string;
+  status: 'staged' | 'committed' | 'rolled-back';
+}
+
+export interface StageMigration {
+  id: string;
+  checksum: string;
+  state: MigrationState;
+  operator: string;
+  recordedAt: string;
+}
+
+interface WorkspaceStorageOperations {
   migrate(targetVersion?: number): void;
   schemaVersion(): number;
   registerUser(actor: IdentityKey, seenAt: string, verifiedEmail?: string, displayName?: string): UserRecord;
@@ -264,6 +317,7 @@ export interface WorkspaceStorage {
   listWorkspaceDocuments(workspaceId: string, actor: IdentityKey): WorkspaceDocument[];
   importDocuments(workspaceId: string, actor: IdentityKey, documents: JsonValue[]): DocumentRecord[];
   setDirectoryListed(workspaceId: string, actor: IdentityKey, listed: boolean): void;
+  getDirectoryListed(workspaceId: string, scope: AdministrationScope): boolean;
   listDirectory(workspaceId: string, actor: IdentityKey): DirectoryEntry[];
   offerShare(input: CreateShare): void;
   requestShare(input: Omit<CreateShare, 'allowFork'>): void;
@@ -305,8 +359,27 @@ export interface WorkspaceStorage {
   listChanges(workspaceId: string, after: number, through: number, limit: number): WorkspaceChange[];
   listAudit(workspaceId: string): AuditEntry[];
   getPublishedRevision(documentId: string): number | null;
+  listInvitations(workspaceId: string, scope: AdministrationScope, query: AdministrationQuery): AdministrationPage<InvitationRecord>;
+  revokeInvitation(workspaceId: string, invitationId: string, actor: IdentityKey, revokedAt: string): void;
+  listWorkspaceAudit(workspaceId: string, scope: AdministrationScope, query: AdministrationQuery): AdministrationPage<AuditEntry>;
+  getPrivacyPolicy(workspaceId: string, scope: AdministrationScope): WorkspacePrivacyPolicy;
+  setPrivacyPolicy(input: SetWorkspacePrivacyPolicy): WorkspacePrivacyPolicy;
+  planRetention(workspaceId: string, actor: IdentityKey, evaluatedAt: string, limit: number): RetentionPlan;
+  runRetention(workspaceId: string, actor: IdentityKey, policyVersion: number, evaluatedAt: string, limit: number): RetentionPlan;
+  exportPersonalData(actor: IdentityKey, exportedAt: string): PersonalDataExport;
+  exportMigration(workspaceIds: string[], operator: string): MigrationState;
+  validateMigration(state: MigrationState, operator: string): void;
+  stageMigration(input: StageMigration): MigrationReceipt;
+  commitMigration(id: string, operator: string, recordedAt: string): MigrationReceipt;
+  rollbackMigration(id: string, operator: string, recordedAt: string): MigrationReceipt;
   close(): void;
 }
+
+export type WorkspaceStorage = {
+  [Operation in keyof WorkspaceStorageOperations]:
+    (...parameters: Parameters<WorkspaceStorageOperations[Operation]>) =>
+      Promise<ReturnType<WorkspaceStorageOperations[Operation]>>;
+};
 
 export class RevisionConflictError extends Error {
   constructor(message = 'The resource has changed since it was read.') {
@@ -333,5 +406,19 @@ export class InvitationRejectedError extends Error {
   constructor() {
     super('The invitation is invalid, expired, or already used.');
     this.name = 'InvitationRejectedError';
+  }
+}
+
+export class PrivacyPolicyError extends Error {
+  constructor(readonly code: 'privacy_policy_required' | 'legal_hold') {
+    super(code === 'legal_hold' ? 'A legal hold prevents this operation.' : 'An explicit retention policy is required.');
+    this.name = 'PrivacyPolicyError';
+  }
+}
+
+export class MigrationValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MigrationValidationError';
   }
 }

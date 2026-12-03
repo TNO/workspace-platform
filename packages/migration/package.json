@@ -1,0 +1,12 @@
+{
+  "name": "@workspace-platform/migration",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./manifest": "./src/manifest.ts"
+  },
+  "dependencies": {
+    "@workspace-platform/storage-contract": "workspace:*"
+  }
+}

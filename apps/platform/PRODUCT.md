@@ -12,6 +12,9 @@ Workspace members and managers test managed authentication, workspace creation,
 role discovery, JSON document import, and explicit editing permissions without
 requiring PAX or another consumer GUI.
 Administrators browse users/workspaces and manage workspace membership roles.
+Workspace settings support invitations, directory consent, share approval,
+contentless audit and explicitly confirmed retention. Account details support
+verified-email invitation acceptance and private own-metadata export.
 
 ## Capabilities and Constraints
 
@@ -38,3 +41,6 @@ Platform and generic consumer views share the authentication implementation.
 Platform-administrator assignment is explicit server-side configuration, with
 optional administrator-only workspace creation. Consumer-specific item counts
 and import adapters remain separate from opaque document handling.
+Settings use labeled, keyboard-accessible tabs and configurable translated copy.
+Privacy changes require separately configured operator capability plus active
+workspace management membership; no retention duration is enabled by default.

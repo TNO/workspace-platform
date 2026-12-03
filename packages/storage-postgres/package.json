@@ -1,0 +1,20 @@
+{
+  "name": "@workspace-platform/storage-postgres",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@workspace-platform/storage-contract": "workspace:*",
+    "@workspace-platform/storage-sql": "workspace:*",
+    "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.15.5"
+  }
+}

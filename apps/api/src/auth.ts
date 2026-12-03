@@ -12,6 +12,7 @@ export type AuthenticatedEnvironment = {
 
 export function requireAccessToken(verifier: AccessTokenVerifier) {
   return createMiddleware<AuthenticatedEnvironment>(async (context, next) => {
+    context.header('cache-control', 'no-store');
     const match = /^Bearer ([^\s]+)$/iu.exec(context.req.header('authorization') ?? '');
     if (!match) return context.json({ error: { code: 'unauthorized' } }, 401);
 

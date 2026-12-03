@@ -9,11 +9,11 @@ const owner = { issuer, subject: 'owner' };
 const recipient = { issuer, subject: 'recipient' };
 const outsider = { issuer, subject: 'outsider' };
 
-function setup() {
+async function setup() {
   const storage = createSqliteStorage(new DatabaseSync(':memory:'));
-  storage.migrate();
-  storage.createWorkspace({ id: 'source', name: 'Source', description: 'Public description', owner });
-  storage.createWorkspace({ id: 'target', name: 'Target', owner: recipient });
+  await storage.migrate();
+  await storage.createWorkspace({ id: 'source', name: 'Source', description: 'Public description', owner });
+  await storage.createWorkspace({ id: 'target', name: 'Target', owner: recipient });
   const principals = new Map([
     ['owner', owner],
     ['recipient', recipient],
@@ -39,7 +39,7 @@ function setup() {
 }
 
 test('directory participation is opt-in and reveals only approved workspace metadata', async () => {
-  const { storage, request } = setup();
+  const { storage, request } = await setup();
   let response = await request('/api/v1/workspaces/target/directory', 'recipient');
   assert.deepEqual(await response.json(), []);
   assert.equal((await request('/api/v1/workspaces/source/directory', 'outsider', 'PUT', {
@@ -53,16 +53,16 @@ test('directory participation is opt-in and reveals only approved workspace meta
     id: 'source', name: 'Source', description: 'Public description',
   }]);
   assert.equal((await request('/api/v1/workspaces/target/directory', 'outsider')).status, 403);
-  storage.close();
+  await storage.close();
 });
 
 test('sharing requires owner offer and recipient acceptance; revocation removes access', async () => {
-  const { storage, request } = setup();
-  storage.saveDocument({
+  const { storage, request } = await setup();
+  await storage.saveDocument({
     workspaceId: 'source', documentId: 'document-1', actor: owner,
     mutationId: 'create', expectedRevision: null, content: { value: 'published' },
   });
-  storage.publishDocument({ workspaceId: 'source', documentId: 'document-1', actor: owner, revision: 1 });
+  await storage.publishDocument({ workspaceId: 'source', documentId: 'document-1', actor: owner, revision: 1 });
   assert.equal((await request('/api/v1/workspaces/source/shares', 'recipient', 'POST', {
     targetWorkspaceId: 'target', documentId: 'document-1', allowFork: false,
   })).status, 403);
@@ -84,59 +84,59 @@ test('sharing requires owner offer and recipient acceptance; revocation removes 
   assert.equal((await request(`/api/v1/workspaces/source/shares/${share.id}/revoke`, 'owner', 'POST')).status, 204);
   received = await request('/api/v1/workspaces/target/received', 'recipient');
   assert.deepEqual(await received.json(), []);
-  storage.close();
+  await storage.close();
 });
 
 test('five owned and twenty received documents remain distinct and track current published revisions', async () => {
-  const { storage, request } = setup();
+  const { storage, request } = await setup();
   for (let index = 0; index < 5; index++) {
-    storage.saveDocument({
+    await storage.saveDocument({
       workspaceId: 'target', documentId: `own-${index}`, actor: recipient,
       mutationId: `own-${index}`, expectedRevision: null, content: { index },
     });
-    storage.publishDocument({ workspaceId: 'target', documentId: `own-${index}`, actor: recipient, revision: 1 });
+    await storage.publishDocument({ workspaceId: 'target', documentId: `own-${index}`, actor: recipient, revision: 1 });
   }
   for (let index = 0; index < 20; index++) {
     const documentId = `shared-${index}`;
-    storage.saveDocument({
+    await storage.saveDocument({
       workspaceId: 'source', documentId, actor: owner,
       mutationId: `create-${index}`, expectedRevision: null, content: { index },
     });
-    storage.publishDocument({ workspaceId: 'source', documentId, actor: owner, revision: 1 });
+    await storage.publishDocument({ workspaceId: 'source', documentId, actor: owner, revision: 1 });
     const id = `share-${index}`;
-    storage.offerShare({
+    await storage.offerShare({
       id, sourceWorkspaceId: 'source', targetWorkspaceId: 'target', documentId, actor: owner, allowFork: false,
     });
-    storage.acceptShare('target', id, recipient);
+    await storage.acceptShare('target', id, recipient);
   }
-  storage.saveDocument({
+  await storage.saveDocument({
     workspaceId: 'source', documentId: 'shared-0', actor: owner, mutationId: 'update',
     expectedRevision: 1, content: { index: 'updated draft' },
   });
-  assert.deepEqual(storage.getPublishedSnapshot('target', recipient).documents.map(({ id }) => id).sort(),
+  assert.deepEqual((await storage.getPublishedSnapshot('target', recipient)).documents.map(({ id }) => id).sort(),
     ['own-0', 'own-1', 'own-2', 'own-3', 'own-4']);
   let received = await (await request('/api/v1/workspaces/target/received', 'recipient')).json() as
     Array<{ id: string; revision: number; content: unknown }>;
   assert.equal(received.length, 20);
   assert.deepEqual(received.find(({ id }) => id === 'shared-0')?.content, { index: 0 });
-  storage.publishDocument({ workspaceId: 'source', documentId: 'shared-0', actor: owner, revision: 2 });
+  await storage.publishDocument({ workspaceId: 'source', documentId: 'shared-0', actor: owner, revision: 2 });
   received = await (await request('/api/v1/workspaces/target/received', 'recipient')).json() as typeof received;
   assert.equal(received.find(({ id }) => id === 'shared-0')?.revision, 2);
   assert.deepEqual(received.find(({ id }) => id === 'shared-0')?.content, { index: 'updated draft' });
-  storage.publishDocument({ workspaceId: 'source', documentId: 'shared-0', actor: owner, revision: null });
+  await storage.publishDocument({ workspaceId: 'source', documentId: 'shared-0', actor: owner, revision: null });
   received = await (await request('/api/v1/workspaces/target/received', 'recipient')).json() as typeof received;
   assert.equal(received.length, 19);
-  storage.close();
+  await storage.close();
 });
 
 test('requests require source-owner approval and target-admin acceptance, and may be denied', async () => {
-  const { storage, request } = setup();
-  storage.setDirectoryListed('source', owner, true);
-  storage.saveDocument({
+  const { storage, request } = await setup();
+  await storage.setDirectoryListed('source', owner, true);
+  await storage.saveDocument({
     workspaceId: 'source', documentId: 'document-1', actor: owner,
     mutationId: 'create', expectedRevision: null, content: { value: 1 },
   });
-  storage.publishDocument({ workspaceId: 'source', documentId: 'document-1', actor: owner, revision: 1 });
+  await storage.publishDocument({ workspaceId: 'source', documentId: 'document-1', actor: owner, revision: 1 });
   const response = await request('/api/v1/workspaces/target/share-requests', 'recipient', 'POST', {
     sourceWorkspaceId: 'source', documentId: 'document-1',
   });
@@ -152,17 +152,17 @@ test('requests require source-owner approval and target-admin acceptance, and ma
   assert.equal((await request(`/api/v1/workspaces/target/shares/${share.id}/deny`, 'recipient', 'POST')).status, 204);
   assert.equal((await request(`/api/v1/workspaces/target/shares/${share.id}/accept`, 'recipient', 'POST')).status, 403);
   assert.deepEqual(await (await request('/api/v1/workspaces/target/received', 'recipient')).json(), []);
-  storage.close();
+  await storage.close();
 });
 
 test('only explicitly permitted forks survive revocation and received documents cannot be re-shared', async () => {
-  const { storage, request } = setup();
-  storage.createWorkspace({ id: 'third', name: 'Third', owner: outsider });
-  storage.saveDocument({
+  const { storage, request } = await setup();
+  await storage.createWorkspace({ id: 'third', name: 'Third', owner: outsider });
+  await storage.saveDocument({
     workspaceId: 'source', documentId: 'document-1', actor: owner,
     mutationId: 'create', expectedRevision: null, content: { value: 'original' },
   });
-  storage.publishDocument({ workspaceId: 'source', documentId: 'document-1', actor: owner, revision: 1 });
+  await storage.publishDocument({ workspaceId: 'source', documentId: 'document-1', actor: owner, revision: 1 });
   const offer = await request('/api/v1/workspaces/source/shares', 'owner', 'POST', {
     targetWorkspaceId: 'target', documentId: 'document-1', allowFork: true,
   });
@@ -181,18 +181,18 @@ test('only explicitly permitted forks survive revocation and received documents 
   assert.equal(draft.status, 200);
   assert.deepEqual((await draft.json() as { content: unknown }).content, { value: 'original' });
   assert.equal((await request(`/api/v1/workspaces/target/shares/${share.id}/fork`, 'recipient', 'POST')).status, 403);
-  storage.close();
+  await storage.close();
 });
 
 test('recipient administrators cannot read content by virtue of their role', async () => {
-  const { storage, request } = setup();
-  storage.setMembership({ workspaceId: 'target', actor: recipient, member: outsider, role: 'admin' });
-  storage.saveDocument({
+  const { storage, request } = await setup();
+  await storage.setMembership({ workspaceId: 'target', actor: recipient, member: outsider, role: 'admin' });
+  await storage.saveDocument({
     workspaceId: 'source', documentId: 'document-1', actor: owner,
     mutationId: 'create', expectedRevision: null, content: { private: 'content' },
   });
-  storage.publishDocument({ workspaceId: 'source', documentId: 'document-1', actor: owner, revision: 1 });
-  storage.offerShare({
+  await storage.publishDocument({ workspaceId: 'source', documentId: 'document-1', actor: owner, revision: 1 });
+  await storage.offerShare({
     id: 'share-1', sourceWorkspaceId: 'source', targetWorkspaceId: 'target',
     documentId: 'document-1', actor: owner, allowFork: true,
   });
@@ -200,16 +200,16 @@ test('recipient administrators cannot read content by virtue of their role', asy
   assert.equal((await request('/api/v1/workspaces/target/received', 'outsider')).status, 403);
   assert.equal((await request('/api/v1/workspaces/target/shares/share-1/fork', 'outsider', 'POST')).status, 403);
   assert.equal((await request('/api/v1/workspaces/target/received', 'recipient')).status, 200);
-  storage.close();
+  await storage.close();
 });
 
 test('federation requests are rate limited for active workspace members', async () => {
-  const { storage, request } = setup();
+  const { storage, request } = await setup();
   for (let count = 0; count < 120; count++) {
     assert.equal((await request('/api/v1/workspaces/target/directory', 'recipient')).status, 200);
   }
   const response = await request('/api/v1/workspaces/target/directory', 'recipient');
   assert.equal(response.status, 429);
   assert.ok(response.headers.get('retry-after'));
-  storage.close();
+  await storage.close();
 });

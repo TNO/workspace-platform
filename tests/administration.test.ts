@@ -4,48 +4,48 @@ import { test } from 'node:test';
 import { createWorkspaceApi } from '../apps/api/src/workspaces.js';
 import { createSqliteStorage } from '../packages/storage-sqlite/src/index.js';
 
-test('administration configuration requires an attributable operator and audits accepted changes', () => {
+test('administration configuration requires an attributable operator and audits accepted changes', async () => {
   const db = new DatabaseSync(':memory:');
   const storage = createSqliteStorage(db);
-  storage.migrate();
+  await storage.migrate();
   const admins = [{ issuer: 'https://tenant.example.test/', subject: 'platform' }];
   const time = '2026-12-02T12:00:00.000Z';
-  storage.recordAdministrationConfiguration([], 'authenticated', time);
-  assert.throws(() => storage.recordAdministrationConfiguration(admins, 'authenticated', time), /audited operator command/);
-  storage.recordAdministrationConfiguration(admins, 'authenticated', time, 'os-uid:test');
-  storage.recordAdministrationConfiguration(admins, 'authenticated', time);
-  assert.throws(() => storage.recordAdministrationConfiguration(admins, 'platform-admin', time), /audited operator command/);
-  storage.recordAdministrationConfiguration(admins, 'platform-admin', time, 'os-uid:test');
+  await storage.recordAdministrationConfiguration([], 'authenticated', time);
+  await assert.rejects(() => storage.recordAdministrationConfiguration(admins, 'authenticated', time), /audited operator command/);
+  await storage.recordAdministrationConfiguration(admins, 'authenticated', time, 'os-uid:test');
+  await storage.recordAdministrationConfiguration(admins, 'authenticated', time);
+  await assert.rejects(() => storage.recordAdministrationConfiguration(admins, 'platform-admin', time), /audited operator command/);
+  await storage.recordAdministrationConfiguration(admins, 'platform-admin', time, 'os-uid:test');
   assert.deepEqual(db.prepare('SELECT operator, action, outcome FROM administration_configuration_audit ORDER BY id').all().map(row => ({ ...row })),
     [
       { operator: 'os-uid:test', action: 'administration.bootstrap', outcome: 'success' },
       { operator: 'os-uid:test', action: 'administration.configure', outcome: 'success' },
     ]);
-  storage.close();
+  await storage.close();
 });
 
-test('legacy administration configuration must be explicitly reapplied without fabricating its actor', () => {
+test('legacy administration configuration must be explicitly reapplied without fabricating its actor', async () => {
   const db = new DatabaseSync(':memory:');
   const storage = createSqliteStorage(db);
-  storage.migrate(8);
+  await storage.migrate(8);
   const admins = [{ issuer: 'https://tenant.example.test/', subject: 'platform' }];
   const time = '2026-12-02T12:00:00.000Z';
   db.prepare(`INSERT INTO administration_configuration_audit
     (source, administrators_json, workspace_creation, created_at) VALUES ('deployment-configuration', ?, 'authenticated', ?)`)
     .run(JSON.stringify(admins), time);
-  storage.migrate();
-  assert.throws(() => storage.recordAdministrationConfiguration(admins, 'authenticated', time), /audited operator command/);
-  storage.recordAdministrationConfiguration(admins, 'authenticated', time, 'os-uid:test');
+  await storage.migrate();
+  await assert.rejects(() => storage.recordAdministrationConfiguration(admins, 'authenticated', time), /audited operator command/);
+  await storage.recordAdministrationConfiguration(admins, 'authenticated', time, 'os-uid:test');
   assert.deepEqual(db.prepare('SELECT operator FROM administration_configuration_audit ORDER BY id').all().map(row => row.operator),
     ['not-recorded', 'os-uid:test']);
-  storage.close();
+  await storage.close();
 });
 
 test('profile sync supplies names and verified emails for members without trusting browser profile claims', async () => {
   const actor = { issuer: 'https://tenant.example.test/', subject: 'member' };
   const storage = createSqliteStorage(new DatabaseSync(':memory:'));
-  storage.migrate();
-  storage.createWorkspace({ id: 'managed', name: 'Managed', owner: actor });
+  await storage.migrate();
+  await storage.createWorkspace({ id: 'managed', name: 'Managed', owner: actor });
   const api = createWorkspaceApi({
     storage, cursorSecret: 'test-secret-with-more-than-thirty-two-bytes',
     verifier: { async verify() { return actor; } },
@@ -65,12 +65,12 @@ test('profile sync supplies names and verified emails for members without trusti
   const { items } = await response.json();
   assert.equal(items[0].displayName, 'Member Name');
   assert.equal(items[0].verifiedEmail, 'member@example.test');
-  const registeredAt = storage.getUser(actor)?.registeredAt;
-  storage.updateDisplayName(actor, 'Chosen name', new Date().toISOString());
+  const registeredAt = (await storage.getUser(actor))?.registeredAt;
+  await storage.updateDisplayName(actor, 'Chosen name', new Date().toISOString());
   await sync();
-  assert.equal(storage.getUser(actor)?.displayName, 'Chosen name');
-  assert.equal(storage.getUser(actor)?.registeredAt, registeredAt);
-  storage.close();
+  assert.equal((await storage.getUser(actor))?.displayName, 'Chosen name');
+  assert.equal((await storage.getUser(actor))?.registeredAt, registeredAt);
+  await storage.close();
 });
 
 test('administration lists are scoped and do not confer private document access', async () => {
@@ -83,7 +83,7 @@ test('administration lists are scoped and do not confer private document access'
     impostor: { issuer: 'https://other.example.test/', subject: 'platform' },
   };
   const storage = createSqliteStorage(new DatabaseSync(':memory:'));
-  storage.migrate();
+  await storage.migrate();
   let time = '2026-12-02T12:00:00.000Z';
   const api = createWorkspaceApi({
     storage, cursorSecret: 'test-secret-with-more-than-thirty-two-bytes',
@@ -95,12 +95,12 @@ test('administration lists are scoped and do not confer private document access'
     method, headers: { authorization: `Bearer ${actor}`, 'content-type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  const workspace = storage.createWorkspace({ id: 'managed', name: 'Managed', owner: identities.owner,
+  const workspace = await storage.createWorkspace({ id: 'managed', name: 'Managed', owner: identities.owner,
     content: { confidential: 'not administration metadata' } });
-  storage.createWorkspace({ id: 'unrelated', name: 'Unrelated', owner: identities.other });
-  storage.setMembership({ workspaceId: workspace.id, actor: identities.owner, member: identities.member, role: 'member' });
-  storage.setMembership({ workspaceId: 'unrelated', actor: identities.other, member: identities.member, role: 'editor' });
-  storage.saveDocument({
+  await storage.createWorkspace({ id: 'unrelated', name: 'Unrelated', owner: identities.other });
+  await storage.setMembership({ workspaceId: workspace.id, actor: identities.owner, member: identities.member, role: 'member' });
+  await storage.setMembership({ workspaceId: 'unrelated', actor: identities.other, member: identities.member, role: 'editor' });
+  await storage.saveDocument({
     workspaceId: workspace.id, documentId: 'private', actor: identities.owner,
     expectedRevision: null, mutationId: 'first', content: { confidential: 'not administration metadata' },
   });
@@ -148,7 +148,7 @@ test('administration lists are scoped and do not confer private document access'
   assert.equal((await request('/admin/workspaces/managed/members', 'platform', 'PUT', {
     issuer, subject: 'owner', role: null,
   })).status, 403);
-  assert.ok(storage.listAudit(workspace.id).some(entry => entry.action === 'membership.set' && entry.actor.subject === 'platform'));
+  assert.ok((await storage.listAudit(workspace.id)).some(entry => entry.action === 'membership.set' && entry.actor.subject === 'platform'));
   assert.equal((await request('/admin/users?limit=0')).status, 400);
   const page = await (await request('/admin/workspaces?limit=1', 'platform')).json() as { items: unknown[]; total: number };
   assert.equal(page.items.length, 1);
@@ -156,14 +156,14 @@ test('administration lists are scoped and do not confer private document access'
   assert.equal((await request('/admin/workspaces/unrelated/members', 'owner', 'PUT', {
     issuer, subject: 'member', role: 'admin', platformAdministrator: true,
   })).status, 403);
-  storage.close();
+  await storage.close();
 });
 
 test('an instance can restrict creation and assign a manager without granting platform content access', async () => {
   const platform = { issuer: 'https://tenant.example.test/', subject: 'platform' };
   const manager = { issuer: platform.issuer, subject: 'manager' };
   const storage = createSqliteStorage(new DatabaseSync(':memory:'));
-  storage.migrate();
+  await storage.migrate();
   const api = createWorkspaceApi({
     storage, cursorSecret: 'test-secret-with-more-than-thirty-two-bytes',
     platformAdministrators: [platform], workspaceCreation: 'platform-admin',
@@ -180,7 +180,7 @@ test('an instance can restrict creation and assign a manager without granting pl
   const workspace = await response.json() as { id: string };
   const me = await (await request('/me', 'manager')).json() as { workspaces: Array<{ role: string }> };
   assert.equal(me.workspaces[0]?.role, 'owner');
-  assert.equal(storage.getMembership(workspace.id, platform), null);
-  assert.equal(storage.listAudit(workspace.id)[0]?.actor.subject, 'platform');
-  storage.close();
+  assert.equal(await storage.getMembership(workspace.id, platform), null);
+  assert.equal((await storage.listAudit(workspace.id))[0]?.actor.subject, 'platform');
+  await storage.close();
 });
