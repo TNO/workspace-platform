@@ -132,6 +132,17 @@ test('D1 commits a document revision and its audit/change records atomically', a
     assert.equal(auditCount, 2);
     assert.equal(watermark, 2);
 
+    await assert.rejects(storage.saveDocument({
+      workspaceId: 'workspace-d1',
+      documentId: 'document-d1',
+      actor: owner,
+      mutationId: 'd1-already-stale',
+      expectedRevision: 1,
+      content: { writer: 'stale-must-not-save' },
+    }), RevisionConflictError);
+    assert.equal((await storage.getDocument('workspace-d1', 'document-d1'))?.revision, 2);
+    assert.equal(await storage.changeWatermark('workspace-d1'), watermark);
+
     await database.prepare(`CREATE TRIGGER reject_document_audit
       BEFORE INSERT ON audit_log WHEN NEW.action = 'document.save'
       BEGIN SELECT RAISE(ABORT, 'audit blocked'); END`).run();

@@ -1,6 +1,6 @@
 # Cloudflare Worker and D1 template
 
-This is an optional per-instance template, not an approved deployment. Nothing here provisions a resource. Use a separate hostname, Worker, D1 database, OIDC configuration and cursor secret for each consumer and environment.
+This is an optional per-instance template. The template itself does not authorize or provision resources. Use a separate hostname, Worker, D1 database, OIDC configuration and cursor secret for each consumer and environment. The separately approved synthetic-data staging instance is recorded below; it is not production or Pilot approval.
 
 ## Local checks
 
@@ -12,9 +12,9 @@ pnpm exec tsx --test tests/cloudflare-worker.test.ts tests/d1-storage.test.ts
 pnpm exec wrangler deploy --dry-run --config apps/cloudflare/wrangler.toml --outdir .local/cloudflare-build
 ```
 
-The dry run bundles locally; it does not deploy. The checked-in D1 ID is a nonfunctional placeholder. `nodejs_compat` is required for the existing cryptography and cursor implementation. The Worker entry imports the common API and D1 adapter, not the Node server, PostgreSQL driver or `node:sqlite`; the browser application does not import the Worker or D1 provider.
+The dry run bundles locally; it does not deploy. The checked-in D1 ID is a nonfunctional placeholder. `nodejs_compat` is required for the existing cryptography and cursor implementation. `fetch_redirect_error` enables the identity module's fail-closed `redirect: 'error'` UserInfo requests at the pinned compatibility date; omitting it causes native Worker profile synchronization to fail even though Node-based handler tests pass. The Worker entry imports the common API and D1 adapter, not the Node server, PostgreSQL driver or `node:sqlite`; the browser application does not import the Worker or D1 provider.
 
-For local HTTP development, copy `apps/cloudflare/.dev.vars.example` to the ignored `apps/cloudflare/.dev.vars`, replace the examples with **test-only** values and provide a random local cursor secret, then run `pnpm exec wrangler dev --local --config apps/cloudflare/wrangler.toml`. Local D1 state is separate from remote D1. The Worker does not automatically migrate a database: initialize it explicitly through an approved operator workflow using `createD1Storage(binding).migrate()` before invoking authenticated storage operations. The shared operator CLI's local-D1 wiring is tracked separately; until available, use the local D1 contract tests for migrations. Never set a D1 binding to `remote = true` for a local test.
+For local HTTP development, copy `apps/cloudflare/.dev.vars.example` to the ignored `apps/cloudflare/.dev.vars`, replace the examples with **test-only** values and provide a random local cursor secret, then run `pnpm exec wrangler dev --local --config apps/cloudflare/wrangler.toml`. Local D1 state is separate from remote D1. The Worker does not automatically migrate a database: initialize it explicitly through an approved operator workflow using `createD1Storage(binding).migrate()` before invoking authenticated storage operations. The [operator CLI](migration.md) supports explicitly selected local-D1 initialization. Never set a D1 binding to `remote = true` for a local test.
 
 ## Configuration
 
@@ -42,4 +42,29 @@ First-party documentation checked 2026-12-03:
 - [Regional Services](https://developers.cloudflare.com/data-localization/regional-services/) states that it regionalizes HTTPS decryption and application-layer processing, including Worker scripts, for configured traffic; Cloudflare describes it as an Enterprise add-on. [Product compatibility](https://developers.cloudflare.com/data-localization/compatibility/) lists Workers deployed on a zone as compatible with Regional Services, `workers.dev` as incompatible, D1 as not applicable to Regional Services, and separate restrictions for Customer Metadata Boundary and D1 jurisdictional restrictions. These controls are distinct and must be checked together for the proposed account and route.
 - [D1 local development](https://developers.cloudflare.com/d1/best-practices/local-development/) says local D1 uses a separate local environment; remote bindings access the real database and are not reversible local tests.
 
-No regional services, data residency, logs, backups, identity-provider traffic, or contractual coverage has been configured or verified for a real instance. Approved remote staging, actual EU processing/transfer verification, privacy and organizational decisions, and Pilot acceptance remain pending. Do not interpret these local tests or provider documentation as legal, organizational, or Pilot approval.
+Regional Services and contractual coverage have not been configured or accepted for production. The staging record below establishes an EU database and explicitly permitted global Worker processing, not EU-only end-to-end processing. Privacy/organizational decisions and production or Pilot acceptance remain separate.
+
+## Approved staging record (2026-12-03)
+
+- URL: <https://workspace-platform-staging.tno-user-management.workers.dev/admin/>.
+- Dedicated Worker/database name: `workspace-platform-staging`. `wrangler d1 info workspace-platform-staging --json` confirms `jurisdiction: eu`, region `EEUR`, and disabled read replication.
+- The user authorized creation in the existing account and global Worker execution for synthetic-data staging. HTTPS request contents, including JSON bodies, can be processed outside the EU before database access. `workers.dev` is not an EU-only Worker route.
+- Instance configuration is ignored at `.local/cloudflare-staging/wrangler.toml`. Cursor and explicit platform-administrator configuration are Worker secrets, not committed values. Privacy operators remain empty and destructive retention remains disabled.
+- Auth0 uses the existing development SPA and API audience. Staging callback/origin/logout URLs were added without removing localhost URLs; the retired staging hostname was removed after the account subdomain was renamed. The existing explicit administrator configuration was recorded in the staging deployment-configuration audit.
+
+For an already approved, isolated staging target, initialize/migrate and exercise the real database through Wrangler's remote binding:
+
+```sh
+pnpm exec tsx scripts/verify-d1-staging.ts \
+  .local/cloudflare-staging/wrangler.toml --confirm-remote-staging
+```
+
+The verifier requires staging Worker/database names and an explicitly remote `DB` binding. It creates uniquely named synthetic identities/workspaces, checks profile registration/synchronization, races two document writers, forces an audit-insert failure to verify atomic rollback, and verifies grant revocation. Test records are retained for staging inspection; its temporary trigger is removed in `finally`. It never transfers local workspaces or consumer data.
+
+Remote checks also cover public configuration, application/callback routes, authenticated-route rejection, JSON API 404, and missing-asset 404. Native browser profile synchronization must be checked as part of deployment acceptance; the real Worker check caught the missing `fetch_redirect_error` flag that Node-only tests did not.
+
+The native browser check passed a fresh Auth0 sign-in, successful profile synchronization, and creation of `Staging happy-path test` with the signed-in user as owner/manager. It also imported one synthetic JSON item, opened it in the generic app with the assigned role, and saved revision 2 without alerts or unsaved edits. No diagnostic headers or token/profile logging remain in the deployed Worker.
+
+### Auth0 branding
+
+The development tenant hostname is generated by Auth0; it is not the platform's public application address. A branded Auth0 custom domain requires a DNS name the operator controls, Auth0 verification and matching OIDC configuration. Do not silently change `OIDC_ISSUER`: platform identities are keyed by issuer and subject, so existing identities and memberships need an explicit migration plan. A `workers.dev` account prefix does not provide control over the DNS records required for an Auth0 custom domain.

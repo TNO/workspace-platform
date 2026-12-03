@@ -161,11 +161,11 @@ function matchesRows(left: SqlRow[], right: SqlRow[]): boolean {
   });
 }
 
-function classifyConflict(snapshots: ReadSnapshot[], writes: QueuedStatement[]): Error | undefined {
+function classifyConflict(snapshots: ReadSnapshot[], writes: QueuedStatement[], snapshotsChanged: boolean): Error | undefined {
   const writeText = writes.map(({ sql }) => sql.toLowerCase()).join('\n');
   const snapshotText = snapshots.map(({ sql }) => sql.toLowerCase()).join('\n');
-  if (snapshotText.includes('memberships') || snapshotText.includes('document_grants')
-    || snapshotText.includes('shares')) {
+  if (snapshotsChanged && (snapshotText.includes('memberships') || snapshotText.includes('document_grants')
+    || snapshotText.includes('shares'))) {
     return new AuthorizationError();
   }
   if (snapshotText.includes('invitations')) return new InvitationRejectedError();
@@ -344,10 +344,10 @@ export class D1SqlDatabase implements SqlDatabase {
           throw new RetryableD1TransactionError();
         }
         if (changed.length) {
-          const conflict = classifyConflict(changed, writes);
+          const conflict = classifyConflict(changed, writes, true);
           if (conflict) throw conflict;
         }
-        const conflict = classifyConflict(snapshots, writes);
+        const conflict = classifyConflict(snapshots, writes, false);
         if (conflict) throw conflict;
         throw error;
       }
@@ -357,11 +357,11 @@ export class D1SqlDatabase implements SqlDatabase {
         throw new RetryableD1TransactionError();
       }
       if (changed.length) {
-        const conflict = classifyConflict(changed, writes);
+        const conflict = classifyConflict(changed, writes, true);
         if (conflict) throw conflict;
       }
       if (/CHECK constraint failed: assertion\s*=\s*1/iu.test(error instanceof Error ? error.message : String(error))) {
-        const conflict = classifyConflict(snapshots, writes);
+        const conflict = classifyConflict(snapshots, writes, false);
         if (conflict) throw conflict;
       }
       throw error;
