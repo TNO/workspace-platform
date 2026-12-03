@@ -17,8 +17,8 @@ The sequence prioritizes a usable contract and local demo, then framework capabi
 ## Milestone 2 — Providers and operations
 - [ ] 0011 D1 and Worker template *(local implementation complete; approved staging and acceptance pending)*
 - [x] 0012 PostgreSQL, Node, and Docker *(needs 0003, 0006)*
-- [ ] 0013 Privacy, retention, and audit *(final-review D1 batch-budget fix; organizational policy approval separate)*
-- [ ] 0014 Migration and exit *(final-review D1 large-import rollback fix)*
+- [x] 0013 Privacy, retention, and audit *(configurable technical controls; organizational policy approval separate)*
+- [x] 0014 Migration and exit
 - [x] 0015 CI and security gates *(needs 0001)*
 
 ## Milestone 3 — Consumer adoption and readiness

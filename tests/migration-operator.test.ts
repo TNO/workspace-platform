@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { createSqliteStorage } from '../packages/storage-sqlite/src/index.js';
 import { decryptManifest } from '../packages/migration/src/manifest.js';
 
-test('operator commands reopen persistent local D1 across independent migration processes', { timeout: 90_000 }, async () => {
+test('operator commands reopen persistent local D1 and roll back the maximum workspace selection', { timeout: 90_000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'workspace-d1-operator-'));
   const sourcePath = join(directory, 'source.sqlite');
   const targetPath = join(directory, 'd1');
@@ -18,6 +18,7 @@ test('operator commands reopen persistent local D1 across independent migration 
   const outputPath = join(directory, 'reverse.enc');
   const mappingPath = join(directory, 'mapping.json');
   const password = randomBytes(32).toString('base64url');
+  const workspaceIds = ['source', ...Array.from({ length: 9 }, (_, index) => `other-${index}`)];
   const run = (command: string, provider: string, database: string, extra: string[] = []) => spawnSync(process.execPath, [
     '--import', 'tsx', 'scripts/workspace-operator.ts', command, '--provider', provider, '--database', database,
     '--policy', policyPath, ...(provider === 'd1-local' ? ['--d1-database-id', 'operator-fixture'] : []), ...extra,
@@ -29,7 +30,7 @@ test('operator commands reopen persistent local D1 across independent migration 
     try {
       await source.migrate();
       const owner = { issuer: 'https://identity.example.test/', subject: 'owner' };
-      await source.createWorkspace({ id: 'source', name: 'Persistent CLI fixture', owner });
+      for (const id of workspaceIds) await source.createWorkspace({ id, name: 'Persistent CLI fixture', owner });
       await source.saveDocument({ workspaceId: 'source', documentId: 'document', actor: owner,
         mutationId: 'create', expectedRevision: null, content: { private: 'persisted document' } });
     } finally { await source.close(); }
@@ -38,15 +39,16 @@ test('operator commands reopen persistent local D1 across independent migration 
       trustedIssuers: ['https://identity.example.test/'],
     }), { mode: 0o600 });
     const keyArgs = ['--passphrase-env', 'TEST_MIGRATION_KEY'];
-    succeeds(run('export', 'sqlite', sourcePath, ['--workspaces', '["source"]', '--output', inputPath, ...keyArgs]));
+    succeeds(run('export', 'sqlite', sourcePath, ['--workspaces', JSON.stringify(workspaceIds), '--output', inputPath, ...keyArgs]));
     succeeds(run('inspect', 'sqlite', sourcePath, ['--input', inputPath, '--output', mappingPath, ...keyArgs]));
     succeeds(run('initialize', 'd1-local', targetPath));
     const inputArgs = ['--input', inputPath, '--mapping', mappingPath, ...keyArgs];
     succeeds(run('dry-run', 'd1-local', targetPath, inputArgs));
     succeeds(run('stage', 'd1-local', targetPath, [...inputArgs, '--id', 'd1-import']));
     succeeds(run('commit', 'd1-local', targetPath, ['--id', 'd1-import', '--confirm', 'd1-import']));
-    succeeds(run('export', 'd1-local', targetPath, ['--workspaces', '["source"]', '--output', outputPath, ...keyArgs]));
+    succeeds(run('export', 'd1-local', targetPath, ['--workspaces', JSON.stringify(workspaceIds), '--output', outputPath, ...keyArgs]));
     const manifest = await decryptManifest(await readFile(outputPath, 'utf8'), password);
+    assert.equal(manifest.state.tables.workspaces.length, 10);
     assert.deepEqual(JSON.parse(String(manifest.state.tables.documents[0].content_json)), { private: 'persisted document' });
     succeeds(run('rollback', 'd1-local', targetPath, ['--id', 'd1-import', '--confirm', 'd1-import']));
   } finally { await rm(directory, { recursive: true }); }

@@ -223,15 +223,14 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
         });
       }
     }
-    const identities = [];
-    for (const { issuer, subject } of references.values()) {
-      const identity = await database.get(
-        'SELECT * FROM identities WHERE issuer = ? AND subject = ?', issuer, subject,
-      );
-      if (!identity) throw new MigrationValidationError('A referenced identity does not exist.');
-      identities.push(migrationRow('identities', identity));
+    const identityKeys = [...references.values()].map(({ issuer, subject }) => [issuer, subject]);
+    const identities = await database.all(`SELECT identities.* FROM json_each(?) AS referenced
+      JOIN identities ON identities.issuer = json_extract(referenced.value, '$[0]')
+        AND identities.subject = json_extract(referenced.value, '$[1]')`, JSON.stringify(identityKeys));
+    if (identities.length !== identityKeys.length) {
+      throw new MigrationValidationError('A referenced identity does not exist.');
     }
-    rows.identities = sorted(identities);
+    rows.identities = sorted(identities.map(identity => migrationRow('identities', identity)));
     const state: MigrationState = { schemaVersion: 10, tables: rows };
     validateCompleteState(state);
     return state;
@@ -444,8 +443,11 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
             await database.run(`DELETE FROM ${table} WHERE workspace_id IN (SELECT value FROM json_each(?))`, idsJson);
           }
           await database.run('DELETE FROM workspaces WHERE id IN (SELECT value FROM json_each(?))', idsJson);
-          for (const [issuer, subject] of addedIdentities) {
-            await database.run(`DELETE FROM identities WHERE issuer = ? AND subject = ?
+          await database.run(`DELETE FROM identities WHERE EXISTS (
+              SELECT 1 FROM json_each(?) AS added
+              WHERE json_extract(added.value, '$[0]') = identities.issuer
+                AND json_extract(added.value, '$[1]') = identities.subject
+            )
               AND NOT EXISTS (SELECT 1 FROM workspaces WHERE owner_issuer = identities.issuer AND owner_subject = identities.subject)
               AND NOT EXISTS (SELECT 1 FROM memberships WHERE issuer = identities.issuer AND subject = identities.subject)
               AND NOT EXISTS (SELECT 1 FROM documents WHERE created_by_issuer = identities.issuer AND created_by_subject = identities.subject)
@@ -453,11 +455,12 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
               AND NOT EXISTS (SELECT 1 FROM document_grants WHERE issuer = identities.issuer AND subject = identities.subject)
               AND NOT EXISTS (SELECT 1 FROM audit_log WHERE actor_issuer = identities.issuer AND actor_subject = identities.subject)
               AND NOT EXISTS (SELECT 1 FROM invitations WHERE invited_by_issuer = identities.issuer AND invited_by_subject = identities.subject)
+              AND NOT EXISTS (SELECT 1 FROM mutation_receipts WHERE actor_issuer = identities.issuer AND actor_subject = identities.subject)
               AND NOT EXISTS (SELECT 1 FROM account_audit WHERE issuer = identities.issuer AND subject = identities.subject)
               AND NOT EXISTS (SELECT 1 FROM rate_limit_windows WHERE issuer = identities.issuer AND subject = identities.subject)
-              AND NOT EXISTS (SELECT 1 FROM document_presence WHERE issuer = identities.issuer AND subject = identities.subject)`,
-            issuer, subject);
-          }
+              AND NOT EXISTS (SELECT 1 FROM document_presence WHERE issuer = identities.issuer AND subject = identities.subject)
+              AND NOT EXISTS (SELECT 1 FROM workspace_privacy WHERE updated_by_issuer = identities.issuer AND updated_by_subject = identities.subject)`,
+          job.added_identities_json);
           await database.run(`UPDATE migration_jobs SET state_json = NULL, status = 'rolled-back',
             operator = ?, updated_at = ? WHERE id = ? AND status = 'committed'`, operator, recordedAt, id);
           await database.run(

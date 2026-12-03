@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
 import { Miniflare } from 'miniflare';
 import { test } from 'node:test';
 import {
@@ -11,6 +12,7 @@ import {
 } from '../packages/storage-contract/src/index.js';
 import { stateChecksum } from '../packages/migration/src/manifest.js';
 import { createD1Storage } from '../packages/storage-d1/src/index.js';
+import { createSqliteStorage } from '../packages/storage-sqlite/src/index.js';
 
 const owner = { issuer: 'https://id.example.test/', subject: 'd1-owner' };
 const editor = { issuer: 'https://id.example.test/', subject: 'd1-editor' };
@@ -319,6 +321,83 @@ test('D1 privacy retention honors legal holds and purges only eligible documents
     assert.equal(currentReceipts.results?.[0]?.count, 1);
   } finally {
     await miniflare.dispose();
+  }
+});
+
+test('D1 retention makes atomic progress through a large purge backlog', async () => {
+  const runtime = createMiniflare({ DB: 'd1-retention-backlog' });
+  try {
+    const storage = createD1Storage(await runtime.getD1Database('DB'));
+    await storage.migrate();
+    await storage.createWorkspace({ id: 'backlog', name: 'Backlog', owner });
+    for (let index = 0; index < 26; index++) {
+      const documentId = `backlog-${String(index).padStart(2, '0')}`;
+      await storage.saveDocument({
+        workspaceId: 'backlog', documentId, actor: owner, mutationId: `create-${index}`,
+        expectedRevision: null, content: { index }, updatedAt: '2020-01-01T00:00:00.000Z',
+      });
+      await storage.deleteDocument({
+        workspaceId: 'backlog', documentId, actor: owner, mutationId: `delete-${index}`,
+        expectedRevision: 1, deletedAt: '2020-01-02T00:00:00.000Z',
+      });
+    }
+    await storage.setPrivacyPolicy({
+      workspaceId: 'backlog', actor: owner, version: 0, retentionDays: 1, purgeAfterDays: 1,
+      legalHold: false, updatedAt: '2020-01-03T00:00:00.000Z',
+    });
+    let remaining = 26;
+    while (remaining > 0) {
+      const plan = await storage.planRetention('backlog', owner, '2020-02-01T00:00:00.000Z', 25);
+      assert.ok(plan.candidates.length > 0 && plan.candidates.length <= Math.min(25, remaining));
+      assert.ok(plan.candidates.every(candidate => candidate.action === 'purge'));
+      assert.equal(plan.hasMore, remaining > plan.candidates.length);
+      const result = await storage.runRetention('backlog', owner, 1, '2020-02-01T00:00:00.000Z', 25);
+      assert.deepEqual(result, plan);
+      remaining -= result.candidates.length;
+    }
+    assert.deepEqual((await storage.planRetention('backlog', owner, '2020-02-01T00:00:00.000Z', 25)).candidates, []);
+    assert.equal((await storage.listAudit('backlog')).filter(row => row.action === 'retention.purge').length, 26);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test('D1 rolls back a migration with many added identities without deleting unrelated users', async () => {
+  const runtime = createMiniflare({ DB: 'd1-many-migration-identities' });
+  const source = createSqliteStorage(new DatabaseSync(':memory:'));
+  try {
+    const target = createD1Storage(await runtime.getD1Database('DB'));
+    await source.migrate();
+    await target.migrate();
+    const at = '2024-01-01T00:00:00.000Z';
+    const members = Array.from({ length: 100 }, (_, index) => ({
+      issuer: owner.issuer, subject: `migration-member-${index}`,
+    }));
+    await source.createWorkspace({ id: 'large-import', name: 'Large import', owner });
+    await source.registerUser(members[0], at, 'member@example.test', 'Retained member');
+    for (const member of members) {
+      await source.setMembership({ workspaceId: 'large-import', actor: owner, member, role: 'member' });
+    }
+    await target.registerUser(owner, at, 'owner@example.test', 'Existing owner');
+    await target.createWorkspace({ id: 'unrelated-workspace', name: 'Unrelated', owner });
+    const state = await source.exportMigration(['large-import'], 'operator:test');
+    await target.stageMigration({
+      id: 'large-import-job', state, checksum: stateChecksum(state),
+      operator: 'operator:test', recordedAt: at,
+    });
+    await target.commitMigration('large-import-job', 'operator:test', at);
+    await target.exportPersonalData(members[0], at);
+    await target.setMembership({ workspaceId: 'unrelated-workspace', actor: owner, member: members[1], role: 'member' });
+    assert.equal((await target.rollbackMigration('large-import-job', 'operator:test', at)).status, 'rolled-back');
+    assert.equal(await target.getWorkspace('large-import'), null);
+    assert.equal((await target.getWorkspace('unrelated-workspace'))?.name, 'Unrelated');
+    assert.equal((await target.getUser(owner))?.displayName, 'Existing owner');
+    assert.equal((await target.getUser(members[0]))?.displayName, 'Retained member');
+    assert.ok(await target.getUser(members[1]));
+    assert.equal(await target.getUser(members[2]), null);
+  } finally {
+    await source.close();
+    await runtime.dispose();
   }
 });
 

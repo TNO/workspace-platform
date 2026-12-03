@@ -177,4 +177,7 @@ post-deletion restore/purge. `POSTGRES_INTEGRATION=1 pnpm test` also exercises
 local D1 -> real PostgreSQL -> local D1 with a disposable Docker database.
 `tests/migration-operator.test.ts` exercises policy gates, encryption, private
 mapping templates, verified remapping, non-mutating dry-run and operator resume.
+It also reopens persisted D1 through independent CLI processes and rolls back
+the maximum ten-workspace selection. D1 storage regressions additionally cover
+rollback with at least 100 added identities while preserving unrelated users.
 These establish local technical behavior, not remote or organizational approval.

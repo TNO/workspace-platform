@@ -29,6 +29,9 @@ updates use optimistic concurrency and record the authenticated actor.
 Saving policy never executes retention. A separate preview and exact typed
 workspace-ID confirmation are required for each batch of at most 25 documents;
 execution checks the policy version and current eligibility again.
+Providers can plan fewer candidates to remain within their atomic write budget.
+When `hasMore` is true, the next batch needs a fresh preview and confirmation;
+large backlogs are not split into partially committed operations.
 
 ## Deletion, hold and purge
 

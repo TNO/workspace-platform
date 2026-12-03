@@ -22,6 +22,9 @@ type PrivacyStorage = Pick<WorkspaceStorage,
 
 type BaseStorage = Pick<WorkspaceStorage, 'getUser' | 'listWorkspaces'>;
 
+// Eight purges plus snapshot guards, audit records, and the access event fit one D1 batch.
+const MAX_RETENTION_BATCH = 8;
+
 function assertPage(query: AdministrationQuery, maximum: number): void {
   if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > maximum
     || !Number.isInteger(query.offset) || query.offset < 0 || query.offset > 1_000_000) {
@@ -54,6 +57,7 @@ async function retentionPlan(
 ): Promise<RetentionPlan> {
   await requireAdministrator(database, workspaceId, { actor, platformAdministrator: false });
   if (!Number.isInteger(limit) || limit < 1 || limit > 25) throw new Error('Invalid retention bounds.');
+  const batchLimit = Math.min(limit, MAX_RETENTION_BATCH);
   const now = parseTime(evaluatedAt);
   const current = policy(workspaceId, await database.get(
     'SELECT * FROM workspace_privacy WHERE workspace_id = ?', workspaceId,
@@ -74,9 +78,9 @@ async function retentionPlan(
     SELECT id, revision, deleted_at FROM documents WHERE workspace_id = ?
       AND ((deleted_at IS NULL AND updated_at <= ?) OR (deleted_at IS NOT NULL AND deleted_at <= ?))
     ORDER BY id LIMIT ?
-  `, workspaceId, retentionDate, purgeDate, limit + 1);
-  result.hasMore = rows.length > limit;
-  result.candidates = rows.slice(0, limit).map(row => ({
+  `, workspaceId, retentionDate, purgeDate, batchLimit + 1);
+  result.hasMore = rows.length > batchLimit;
+  result.candidates = rows.slice(0, batchLimit).map(row => ({
     documentId: String(row.id),
     revision: Number(row.revision),
     action: row.deleted_at === null ? 'delete' : 'purge',
@@ -105,6 +109,9 @@ export function createD1PrivacyStorage(database: D1SqlDatabase, base: BaseStorag
     async listWorkspaceAudit(workspaceId, scope, query) {
       assertPage(query, 25);
       return operations.listWorkspaceAudit(workspaceId, scope, query);
+    },
+    async planRetention(workspaceId, actor, evaluatedAt, limit) {
+      return database.transaction(() => retentionPlan(database, workspaceId, actor, evaluatedAt, limit));
     },
     async runRetention(workspaceId, actor, policyVersion, evaluatedAt, limit) {
       try {
