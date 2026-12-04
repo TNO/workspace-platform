@@ -103,6 +103,9 @@ async function main(): Promise<void> {
   let dispose: (() => Promise<void>) | undefined;
   try {
     const provider = required('--provider');
+    if (command === 'apply-administration' && provider !== 'd1-local') {
+      throw new Error('Administration configuration is supported only for local D1.');
+    }
     if (provider === 'sqlite') {
       const database = required('--database');
       if (command !== 'initialize' && !(await stat(database)).isFile()) throw new Error('Select an existing SQLite database.');

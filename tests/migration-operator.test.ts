@@ -56,6 +56,7 @@ test('operator commands reopen persistent local D1 and roll back the maximum wor
       '--issuer', 'https://untrusted.example/', '--administrators-env', 'TEST_ADMIN_SUBJECTS',
       '--workspace-creation', 'platform-admin',
     ]).status, 0);
+    assert.notEqual(run('apply-administration', 'sqlite', sourcePath, adminArgs).status, 0);
     succeeds(run('apply-administration', 'd1-local', targetPath, adminArgs));
     const runtime = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response("ok"); } };',
       compatibilityDate: '2025-01-01', d1Databases: { DB: 'operator-fixture' }, d1Persist: targetPath });
