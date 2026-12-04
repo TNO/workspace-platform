@@ -7,7 +7,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createSqliteStorage } from '../packages/storage-sqlite/src/index.js';
+import { createD1Storage } from '../packages/storage-d1/src/index.js';
 import { decryptManifest } from '../packages/migration/src/manifest.js';
+import { Miniflare } from 'miniflare';
 
 test('operator commands reopen persistent local D1 and roll back the maximum workspace selection', { timeout: 90_000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'workspace-d1-operator-'));
@@ -22,7 +24,8 @@ test('operator commands reopen persistent local D1 and roll back the maximum wor
   const run = (command: string, provider: string, database: string, extra: string[] = []) => spawnSync(process.execPath, [
     '--import', 'tsx', 'scripts/workspace-operator.ts', command, '--provider', provider, '--database', database,
     '--policy', policyPath, ...(provider === 'd1-local' ? ['--d1-database-id', 'operator-fixture'] : []), ...extra,
-  ], { encoding: 'utf8', env: { ...process.env, TEST_MIGRATION_KEY: password }, timeout: 15_000 });
+  ], { encoding: 'utf8', env: { ...process.env, TEST_MIGRATION_KEY: password,
+    TEST_ADMIN_SUBJECTS: '["administrator"]' }, timeout: 15_000 });
   const succeeds = (result: ReturnType<typeof run>) => assert.equal(result.status, 0,
     result.error?.message ?? result.stderr);
   try {
@@ -42,6 +45,32 @@ test('operator commands reopen persistent local D1 and roll back the maximum wor
     succeeds(run('export', 'sqlite', sourcePath, ['--workspaces', JSON.stringify(workspaceIds), '--output', inputPath, ...keyArgs]));
     succeeds(run('inspect', 'sqlite', sourcePath, ['--input', inputPath, '--output', mappingPath, ...keyArgs]));
     succeeds(run('initialize', 'd1-local', targetPath));
+    const adminArgs = ['--issuer', 'https://identity.example.test/', '--administrators-env', 'TEST_ADMIN_SUBJECTS',
+      '--workspace-creation', 'platform-admin'];
+    assert.notEqual(run('apply-administration', 'd1-local', targetPath, adminArgs).status, 0);
+    await writeFile(policyPath, JSON.stringify({
+      version: 1, allowInitialize: true, allowExport: true, allowStage: true, allowCommit: true, allowRollback: true,
+      allowAdministration: true, trustedIssuers: ['https://identity.example.test/'],
+    }), { mode: 0o600 });
+    assert.notEqual(run('apply-administration', 'd1-local', targetPath, [
+      '--issuer', 'https://untrusted.example/', '--administrators-env', 'TEST_ADMIN_SUBJECTS',
+      '--workspace-creation', 'platform-admin',
+    ]).status, 0);
+    succeeds(run('apply-administration', 'd1-local', targetPath, adminArgs));
+    const runtime = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response("ok"); } };',
+      compatibilityDate: '2025-01-01', d1Databases: { DB: 'operator-fixture' }, d1Persist: targetPath });
+    try {
+      const database = await runtime.getD1Database('DB');
+      const storage = createD1Storage(database);
+      await storage.recordAdministrationConfiguration([{ issuer: 'https://identity.example.test/', subject: 'administrator' }],
+        'platform-admin', new Date().toISOString());
+      await assert.rejects(() => storage.recordAdministrationConfiguration([], 'authenticated', new Date().toISOString()));
+      const audit = await database.prepare('SELECT operator, action FROM administration_configuration_audit').all() as {
+        results: Array<{ operator: string; action: string }>;
+      };
+      assert.match(audit.results[0].operator, /^os-(uid|user):/);
+      assert.equal(audit.results[0].action, 'administration.bootstrap');
+    } finally { await runtime.dispose(); }
     const inputArgs = ['--input', inputPath, '--mapping', mappingPath, ...keyArgs];
     succeeds(run('dry-run', 'd1-local', targetPath, inputArgs));
     succeeds(run('stage', 'd1-local', targetPath, [...inputArgs, '--id', 'd1-import']));

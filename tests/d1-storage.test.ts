@@ -14,6 +14,7 @@ import { stateChecksum } from '../packages/migration/src/manifest.js';
 import { createD1Storage } from '../packages/storage-d1/src/index.js';
 import { createSqliteStorage } from '../packages/storage-sqlite/src/index.js';
 import { LATEST_SCHEMA_VERSION } from '../packages/storage-sql/src/migrations.js';
+import worker, { type WorkerEnv } from '../apps/cloudflare/src/index.js';
 
 const owner = { issuer: 'https://id.example.test/', subject: 'd1-owner' };
 const editor = { issuer: 'https://id.example.test/', subject: 'd1-editor' };
@@ -26,6 +27,33 @@ function createMiniflare(d1Databases: Record<string, string>): Miniflare {
     d1Databases,
   });
 }
+
+test('Worker rejects unaudited administrator configuration and accepts an attributed configuration', async () => {
+  const runtime = createMiniflare({ DB: 'worker-admin-configuration' });
+  try {
+    const database = await runtime.getD1Database('DB');
+    const storage = createD1Storage(database);
+    await storage.migrate();
+    const env: WorkerEnv = {
+      DB: database,
+      ASSETS: { async fetch() { return new Response('Not Found', { status: 404 }); } },
+      OIDC_ISSUER: owner.issuer,
+      OIDC_CLIENT_ID: 'client',
+      OIDC_AUDIENCE: 'audience',
+      CURSOR_SECRET: 'test-cursor-secret-at-least-thirty-two-bytes',
+      PLATFORM_ADMIN_SUBJECTS: JSON.stringify([owner.subject]),
+      WORKSPACE_CREATION_POLICY: 'platform-admin',
+    };
+    const request = () => worker.fetch(new Request('https://workspace.example/api/v1/config'), env);
+    assert.equal((await request()).status, 503);
+    await storage.recordAdministrationConfiguration([owner], 'platform-admin', new Date().toISOString(), 'os-uid:test');
+    assert.equal((await request()).status, 200);
+    env.PLATFORM_ADMIN_SUBJECTS = '["another-account"]';
+    assert.equal((await request()).status, 503);
+  } finally {
+    await runtime.dispose();
+  }
+});
 
 test('D1 wrappers inspect and reuse persisted schemas without implicit migration', async () => {
   const persistence = `.local/d1-lifecycle-${randomUUID()}`;

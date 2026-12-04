@@ -421,6 +421,13 @@ export class RevisionConflictError extends Error {
   }
 }
 
+export class AdministrationConfigurationError extends Error {
+  constructor() {
+    super('Administration configuration requires an audited operator command. See the deployment documentation.');
+    this.name = 'AdministrationConfigurationError';
+  }
+}
+
 export class MutationReplayError extends Error {
   constructor() {
     super('A mutation ID cannot be reused with a different payload.');

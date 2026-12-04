@@ -37,6 +37,7 @@ import type {
   WorkspaceStorage,
 } from '@workspace-platform/storage-contract';
 import {
+  AdministrationConfigurationError,
   AuthorizationError,
   InvitationRejectedError,
   MutationReplayError,
@@ -392,7 +393,7 @@ export function createSqlEngine(db: SqlDatabase): SqlEngineStorage {
         if (previous?.administrators_json === configuration && previous.workspace_creation === workspaceCreation
           && previous.operator !== 'not-recorded') return;
         if (!operator?.trim()) {
-          throw new Error('Administration configuration requires an audited operator command. Run pnpm dev:api --apply-administration-configuration from an authorized operating-system account.');
+          throw new AdministrationConfigurationError();
         }
         await db.run(`INSERT INTO administration_configuration_audit
           (source, administrators_json, workspace_creation, created_at, operator, action, outcome)

@@ -3,6 +3,9 @@ import type { D1Database } from '../../../packages/storage-d1/src/index.js';
 import { createD1Storage } from '../../../packages/storage-d1/src/index.js';
 import { parsePlatformAdminSubjects, parsePrivacyOperators, parseUiConfig } from '../../api/src/runtime-config.js';
 import { createWorkspaceApi } from '../../api/src/workspaces.js';
+import { AdministrationConfigurationError } from '../../../packages/storage-contract/src/index.js';
+
+class StorageUnavailableError extends Error {}
 
 export interface WorkerEnv {
   DB: D1Database;
@@ -26,7 +29,7 @@ function httpsUrl(value: string, label: string): string {
   return url.href;
 }
 
-function apiFor(env: WorkerEnv) {
+async function apiFor(env: WorkerEnv) {
   const issuer = httpsUrl(env.OIDC_ISSUER, 'OIDC_ISSUER');
   const clientId = env.OIDC_CLIENT_ID?.trim();
   const audience = env.OIDC_AUDIENCE?.trim();
@@ -42,12 +45,20 @@ function apiFor(env: WorkerEnv) {
   if (workspaceCreation !== 'authenticated' && workspaceCreation !== 'platform-admin') {
     throw new Error('WORKSPACE_CREATION_POLICY must be authenticated or platform-admin.');
   }
+  const storage = createD1Storage(env.DB);
+  const platformAdministrators = subjects.map(subject => ({ issuer, subject }));
+  try {
+    await storage.recordAdministrationConfiguration(platformAdministrators, workspaceCreation, new Date().toISOString());
+  } catch (error) {
+    if (error instanceof AdministrationConfigurationError) throw error;
+    throw new StorageUnavailableError('Administration configuration storage is unavailable.', { cause: error });
+  }
   const api = createWorkspaceApi({
-    storage: createD1Storage(env.DB),
+    storage,
     verifier: createAccessTokenVerifier({ issuer, audience, jwksUrl }),
     resolveProfile: createOidcProfileResolver({ issuer, userInfoUrl }),
     cursorSecret: env.CURSOR_SECRET,
-    platformAdministrators: subjects.map(subject => ({ issuer, subject })),
+    platformAdministrators,
     privacyOperators,
     workspaceCreation,
   });
@@ -90,9 +101,10 @@ export default {
     }
     if (decodedPath === '/api' || decodedPath.startsWith('/api/')) {
       try {
-        return await apiFor(env).fetch(request);
-      } catch {
-        return Response.json({ error: { code: 'configuration_error' } }, { status: 503 });
+        return await (await apiFor(env)).fetch(request);
+      } catch (error) {
+        return Response.json({ error: { code: error instanceof StorageUnavailableError
+          ? 'storage_unavailable' : 'configuration_error' } }, { status: 503 });
       }
     }
     return serveAsset(request, env);

@@ -1,15 +1,27 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { afterEach, beforeEach, test } from 'node:test';
+import { Miniflare } from 'miniflare';
 import worker, { type WorkerEnv } from '../apps/cloudflare/src/index.js';
+import { createD1Storage } from '../packages/storage-d1/src/index.js';
 
 const assets = new Map([
   ['/index.html', '<!doctype html><title>Workspace</title>'],
   ['/assets/app.js', 'export const ready = true;'],
 ]);
 
+let runtime: Miniflare;
+let database: WorkerEnv['DB'];
+beforeEach(async () => {
+  runtime = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response("ok"); } };',
+    compatibilityDate: '2025-01-01', d1Databases: { DB: 'worker-fixture' } });
+  database = await runtime.getD1Database('DB');
+  await createD1Storage(database).migrate();
+});
+afterEach(async () => { await runtime.dispose(); });
+
 function environment(overrides: Partial<WorkerEnv> = {}): WorkerEnv {
   return {
-    DB: {} as WorkerEnv['DB'],
+    DB: database,
     ASSETS: {
       async fetch(request) {
         const path = new URL(request.url).pathname;
@@ -61,6 +73,9 @@ test('Worker serves same-origin assets and navigation but never returns SPA HTML
 });
 
 test('Worker exposes only public OIDC/UI config and fails closed on invalid security settings', async () => {
+  await createD1Storage(database).recordAdministrationConfiguration(
+    [{ issuer: 'https://id.example.test/', subject: 'administrator' }], 'authenticated',
+    new Date().toISOString(), 'os-uid:test');
   const env = environment({
     PRIVACY_OPERATORS_JSON: JSON.stringify([{ issuer: 'https://id.example.test/', subject: 'operator' }]),
     PLATFORM_ADMIN_SUBJECTS: '["administrator"]',
@@ -92,4 +107,7 @@ test('Worker exposes only public OIDC/UI config and fails closed on invalid secu
     assert.equal(failed.status, 503);
     assert.deepEqual(await failed.json(), { error: { code: 'configuration_error' } });
   }
+  const unavailable = await worker.fetch(request('/api/v1/config'), environment({ DB: {} as WorkerEnv['DB'] }));
+  assert.equal(unavailable.status, 503);
+  assert.deepEqual(await unavailable.json(), { error: { code: 'storage_unavailable' } });
 });

@@ -32,6 +32,31 @@ Configure these independently for each instance:
 
 Invalid security or UI configuration fails closed for API requests. `/api/v1/config` publishes only the issuer, client ID, audience and UI settings, not the cursor secret or operator lists. The Worker verifies bearer access tokens using the configured issuer, audience and HTTPS JWKS; there is no test-token bypass.
 
+The Worker checks that its administrator list and workspace-creation policy
+match an attributed database audit record before handling API requests. The
+default empty list and `authenticated` policy need no initial record. For a
+local D1 instance, an authorized OS account can explicitly apply other settings
+using an operator policy with `allowAdministration: true` and the exact HTTPS
+issuer in `trustedIssuers`:
+
+```sh
+export LOCAL_ADMIN_SUBJECTS='["example-admin-subject"]'
+pnpm --silent operator apply-administration --provider d1-local \
+  --database .local/d1 --d1-database-id example-database \
+  --policy .local/operator-policy.json --issuer https://issuer.example/ \
+  --administrators-env LOCAL_ADMIN_SUBJECTS --workspace-creation platform-admin
+```
+
+The database must already be initialized at the current schema. Match the
+Worker's actual issuer, administrator list, creation policy and local D1
+persistence path. Changes require an explicit command by an authorized OS
+account; the audit records its OS identity, not a verified Cloudflare identity.
+Stop requests during configuration changes. This command supports **local**
+D1 only; do not point it at or copy it over a remote database. Before deploying
+this Worker version to an existing instance, separately authorize and verify a
+remote audit-record preparation and rollout plan. An absent, unattributed or
+mismatched record causes API requests to fail with `configuration_error`.
+
 All requests invoke the Worker first. `/api` and `/api/*` go to the common Hono API, with unknown routes returned as JSON 404 even for browser navigation. Existing assets are served through the static binding; extensionless application routes, including `/admin/`, fall back to `index.html`; missing file-like paths remain 404. Same-origin API and static handling requires the instance's actual route/hostname to be configured during separately approved provisioning.
 
 ## Jurisdiction evidence and outstanding acceptance

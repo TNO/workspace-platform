@@ -27,3 +27,7 @@ An independently operated application instance may restrict workspace creation a
   bootstrap audit criterion is complete for D1. A trusted Cloudflare operator
   attribution and rollout procedure must be established before enforcing it;
   no change to staging is authorized.
+- User chose an explicitly authorized local operator command with OS-account
+  attribution; remote rollout requires separate approval. Worker API requests
+  now reject missing or mismatched audited administrator configuration. Local
+  D1 setup is documented; remote preparation remains an approval-gated step.

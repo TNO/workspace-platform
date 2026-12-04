@@ -4,8 +4,10 @@ import { createManifest, decryptManifest, encryptManifest, MAX_EXPORT_BYTES } fr
 import type { WorkspaceStorage } from '../packages/storage-contract/src/index.js';
 import { LATEST_SCHEMA_VERSION } from '../packages/storage-sql/src/migrations.js';
 import { planMigration } from './migration-mapping.js';
+import { parsePlatformAdminSubjects } from '../apps/api/src/runtime-config.js';
 
-const flags = ['allowInitialize', 'allowExport', 'allowStage', 'allowCommit', 'allowRollback', 'allowGrantRemapping'] as const;
+const flags = ['allowInitialize', 'allowExport', 'allowStage', 'allowCommit', 'allowRollback', 'allowGrantRemapping',
+  'allowAdministration'] as const;
 interface OperatorPolicy {
   trustedIssuers: string[];
   flags: Record<typeof flags[number], boolean>;
@@ -37,6 +39,7 @@ async function operatorPolicy(path: string): Promise<OperatorPolicy> {
       allowInitialize: value.allowInitialize === true, allowExport: value.allowExport === true,
       allowStage: value.allowStage === true, allowCommit: value.allowCommit === true,
       allowRollback: value.allowRollback === true, allowGrantRemapping: value.allowGrantRemapping === true,
+      allowAdministration: value.allowAdministration === true,
     },
   };
 }
@@ -48,7 +51,8 @@ async function main(): Promise<void> {
     const key = arguments_[index];
     const value = arguments_[index + 1];
     if (!['--input', '--output', '--passphrase-env', '--provider', '--database', '--database-url-env',
-      '--policy', '--mapping', '--workspaces', '--id', '--confirm', '--d1-database-id'].includes(key) || !value || options.has(key)) {
+      '--policy', '--mapping', '--workspaces', '--id', '--confirm', '--d1-database-id',
+      '--issuer', '--administrators-env', '--workspace-creation'].includes(key) || !value || options.has(key)) {
       throw new Error('Invalid or duplicate operator option. See docs/deployment/migration.md.');
     }
     options.set(key, value);
@@ -83,16 +87,18 @@ async function main(): Promise<void> {
       workspaces: manifest.state.tables.workspaces.length, documents: manifest.state.tables.documents.length });
     return;
   }
-  if (!['initialize', 'export', 'dry-run', 'stage', 'commit', 'rollback'].includes(command)) {
-    throw new Error('Use initialize, export, inspect, dry-run, stage, commit, or rollback. See docs/deployment/migration.md.');
+  if (!['initialize', 'export', 'dry-run', 'stage', 'commit', 'rollback', 'apply-administration'].includes(command)) {
+    throw new Error('Use initialize, export, inspect, dry-run, stage, commit, rollback, or apply-administration. See docs/deployment/migration.md.');
   }
   const policy = await operatorPolicy(required('--policy'));
   const permissions: Record<string, typeof flags[number] | undefined> = {
     initialize: 'allowInitialize', export: 'allowExport', stage: 'allowStage', commit: 'allowCommit', rollback: 'allowRollback',
+    'apply-administration': 'allowAdministration',
   };
   const permission = permissions[command];
   if (permission && !policy.flags[permission]) throw new Error('This operation is disabled by operator policy.');
-  const actor = `os-uid:${userInfo().uid}`;
+  const user = userInfo();
+  const actor = user.uid >= 0 ? `os-uid:${user.uid}` : `os-user:${user.username}`;
   let storage: WorkspaceStorage | undefined;
   let dispose: (() => Promise<void>) | undefined;
   try {
@@ -125,6 +131,21 @@ async function main(): Promise<void> {
     }
     if (await storage.schemaVersion() !== LATEST_SCHEMA_VERSION) {
       throw new Error(`The database must be explicitly migrated to schema version ${LATEST_SCHEMA_VERSION}.`);
+    }
+    if (command === 'apply-administration') {
+      const issuer = new URL(required('--issuer'));
+      if (issuer.protocol !== 'https:' || issuer.username || issuer.password || !policy.trustedIssuers.includes(issuer.href)) {
+        throw new Error('Administration issuer must be HTTPS and explicitly trusted by operator policy.');
+      }
+      const subjects = parsePlatformAdminSubjects(environment('--administrators-env'));
+      const workspaceCreation = required('--workspace-creation');
+      if (workspaceCreation !== 'authenticated' && workspaceCreation !== 'platform-admin') {
+        throw new Error('Workspace creation policy must be authenticated or platform-admin.');
+      }
+      await storage.recordAdministrationConfiguration(subjects.map(subject => ({ issuer: issuer.href, subject })),
+        workspaceCreation, new Date().toISOString(), actor);
+      print({ applied: true });
+      return;
     }
     if (command === 'export') {
       let ids: unknown;

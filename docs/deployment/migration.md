@@ -44,7 +44,8 @@ Store policy outside source control, for example `.local/operator-policy.json`:
   "allowStage": false,
   "allowCommit": false,
   "allowRollback": false,
-  "allowGrantRemapping": false
+  "allowGrantRemapping": false,
+  "allowAdministration": false
 }
 ```
 
