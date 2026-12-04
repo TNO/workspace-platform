@@ -21,3 +21,8 @@ Adopt the same browser SDK in Scenario Spark after PAX validates the consumer in
 
 ## Agent Notes
 - Blocked on 0016: PAX has not validated the consumer integration approach, and its repository is not configured in this workspace.
+- 2026-12-04: PAX standalone integration is complete and `TNO/scenario-spark`
+  is configured. Research found Scenario Spark stores potentially large models
+  asynchronously in IndexedDB; the current local provider requires synchronous
+  Storage. An async provider boundary is needed to preserve its capacity and
+  durability before safe adoption. No consumer changes or deployment were made.

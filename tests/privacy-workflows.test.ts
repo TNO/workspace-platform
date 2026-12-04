@@ -68,6 +68,9 @@ test('editing holds survive inactivity and protect against retention until each 
     const second = '00000000-0000-4000-8000-000000000002';
     assert.equal((await request(`${document}/editing-holds`, 'POST', { id: first })).status, 204);
     assert.equal((await request(`${document}/editing-holds`, 'POST', { id: second })).status, 204);
+    assert.equal((await request(`${document}/editing-holds`)).status, 400);
+    const firstSessionHolds = await (await request(`${document}/editing-holds?id=${first}`)).json() as Array<{ id: string }>;
+    assert.deepEqual(firstSessionHolds.map(hold => hold.id), [first]);
     assert.equal((await request(privacy, 'PUT', {
       version: 0, retentionDays: 30, purgeAfterDays: 1, legalHold: false,
     })).status, 200);
@@ -115,7 +118,7 @@ test('only the editor or an authorized privacy operator can release an editing h
     assert.equal((await request(`${operatorPath}/${id}`, 'other', 'DELETE')).status, 403);
     assert.equal((await (await request(operatorPath, 'owner')).json() as unknown[]).length, 1);
     assert.equal((await request(`${operatorPath}/${id}`, 'owner', 'DELETE')).status, 204);
-    assert.deepEqual(await (await request(path, 'editor')).json(), []);
+    assert.deepEqual(await (await request(`${path}?id=${id}`, 'editor')).json(), []);
   } finally { await storage.close(); }
 });
 

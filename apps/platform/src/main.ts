@@ -64,7 +64,6 @@ let commentOffset = 0;
 let commentText = '';
 let commentReference = '';
 let editingHoldId: string | undefined;
-let editingHolds: EditingHold[] = [];
 let consumer = window.location.pathname.startsWith('/app');
 let administration = window.location.pathname.startsWith('/admin');
 let accountView = window.location.pathname.startsWith('/account');
@@ -114,7 +113,6 @@ function unsaved(): boolean {
 
 function markStale(): void {
   stale = true;
-  editingHolds = [];
   documents = [];
   comments = [];
   commentsLoaded = false;
@@ -142,7 +140,7 @@ async function loadWorkspace(next: ManagedWorkspace, preserveEdits = false): Pro
   for (const document of snapshot.documents) combined.set(document.id, { ...document, draft: false, received: false, editable: false });
   for (const document of drafts) combined.set(document.id, { ...document, draft: true, received: false, editable: document.permission === 'edit' });
   for (const document of received) combined.set(document.id, { ...document, draft: false, received: true, editable: false });
-  if (preserveEdits && selected && unsaved()) {
+  if (preserveEdits && selected && (unsaved() || editingHoldId)) {
     const current = combined.get(selected.id);
     if (!current?.draft) {
       markStale();
@@ -156,7 +154,6 @@ async function loadWorkspace(next: ManagedWorkspace, preserveEdits = false): Pro
     text = savedText = '';
     presenceCount = 0;
     editingHoldId = undefined;
-    editingHolds = [];
     commentText = commentReference = '';
   }
   comments = [];
@@ -221,7 +218,6 @@ async function chooseDocument(document: VisibleDocument): Promise<void> {
   if (!mayLeave()) return;
   selected = document;
   editingHoldId = undefined;
-  editingHolds = [];
   latest = undefined;
   text = savedText = JSON.stringify(document.content, null, 2);
   presenceCount = 0;
@@ -238,17 +234,13 @@ function editingHoldPath(target: ManagedWorkspace, document: VisibleDocument): s
 }
 
 async function loadEditingHolds(): Promise<void> {
-  if (!workspace || !selected || !selected.draft) return;
+  if (!workspace || !selected || !selected.draft || !editingHoldId) return;
   const target = workspace;
   const document = selected;
-  const path = editingHoldPath(target, document);
-  const holds = await api<EditingHold[]>(path);
-  if (editingHoldId && !holds.some(hold => hold.id === editingHoldId) && holds.length === 100) {
-    holds.push(...await api<EditingHold[]>(`${path}?id=${encodeURIComponent(editingHoldId)}`));
-  }
-  if (workspace !== target || selected !== document) return;
-  editingHolds = holds;
-  if (editingHoldId && !holds.some(hold => hold.id === editingHoldId)) {
+  const id = editingHoldId;
+  const holds = await api<EditingHold[]>(`${editingHoldPath(target, document)}?id=${encodeURIComponent(id)}`);
+  if (workspace !== target || selected !== document || editingHoldId !== id) return;
+  if (!holds.some(hold => hold.id === id)) {
     editingHoldId = undefined;
     error = t('Your editing protection was removed. Your unsaved edits remain here; copy them or start editing again.');
   }
@@ -265,16 +257,16 @@ async function startEditing(): Promise<void> {
   await loadEditingHolds();
 }
 
-async function releaseEditingHold(id: string): Promise<void> {
-  if (!workspace || !selected) return;
-  if (id === editingHoldId && unsaved()
+async function releaseEditingHold(): Promise<void> {
+  if (!workspace || !selected || !editingHoldId) return;
+  if (unsaved()
     && !window.confirm(t('Your edits are not saved. Releasing protection can allow retention to delete the document. Continue?'))) return;
   const target = workspace;
   const document = selected;
+  const id = editingHoldId;
   await api(`${editingHoldPath(target, document)}/${encodeURIComponent(id)}`, 'DELETE');
   if (workspace !== target || selected !== document) return;
   if (editingHoldId === id) editingHoldId = undefined;
-  await loadEditingHolds();
 }
 
 async function loadComments(offset = commentOffset): Promise<void> {
@@ -631,16 +623,9 @@ const App: m.Component = {
                 : t('Editing protection is not active. Start editing to protect the document from retention.')),
               !editingHoldId ? m(Button, { label: t('Start editing'), disabled: busy || stale,
                 onclick: () => void run(startEditing) }) : null,
-              editingHolds.length ? m('ul', editingHolds.map(hold => m('li', { key: hold.id }, [
-                m('time', { datetime: hold.createdAt }, new Date(hold.createdAt).toLocaleString(document.documentElement.lang)),
-                hold.id === editingHoldId ? ` — ${t('This session')}` : ` — ${t('Another or interrupted session')}`,
-                m('details', [m('summary', t('Protection ID')), m('code', hold.id)]),
-                m(FlatButton, { label: hold.id === editingHoldId ? t('Finish editing and release protection') : t('Release this protection'),
-                  disabled: busy || stale, onclick: () => {
-                    if (hold.id !== editingHoldId && !window.confirm(t('Only release this protection if the other editing session has finished. Continue?'))) return;
-                    void run(() => releaseEditingHold(hold.id));
-                  } }),
-              ]))) : null,
+              editingHoldId ? m(FlatButton, { label: t('Finish editing and release protection'),
+                disabled: busy || stale, onclick: () => void run(releaseEditingHold) }) : null,
+              m('p', t('If you leave or reload without releasing protection, ask a privacy operator to clear it.')),
             ]) : null,
             m('p', unsaved() ? t('Unsaved edits') : t('No unsaved edits')),
             latest ? m('section.conflict', { role: 'alert' }, [

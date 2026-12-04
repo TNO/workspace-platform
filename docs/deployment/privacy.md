@@ -47,9 +47,10 @@ protection before editing is enabled. Retention neither deletes nor purges a
 document while any editing protection exists, even after a browser closes or
 disconnects. Each editing session has its own protection and editors explicitly
 release their own protections when finished. Concurrent editing remains allowed;
-this is not a lock or an authorization grant. An editor can also release a
-protection left by one of their interrupted sessions. The separately authorized
-privacy operator can list and clear abandoned protections in workspace privacy
+this is not a lock or an authorization grant. A protection ID is an unguessable
+session capability: keep it private, and do not include it in access logs.
+Only the separately authorized privacy operator can list and clear protections
+left by interrupted sessions in workspace privacy
 settings; check with the editor first, because the next retention batch may then
 delete the document. Revoked editors may need an operator to release their holds.
 

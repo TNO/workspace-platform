@@ -39,3 +39,5 @@ editing lock or a reliable indication that an interrupted editor has finished.
   held documents; migration schema 12 preserves holds and upgrades schema-10/11
   backups. The managed editor acquires protection before editing and warns that
   it does not persist unsaved text. No remote schema or deployment was changed.
+- User chose operator-only recovery for interrupted sessions. The editor keeps
+  its random protection ID in the originating page and cannot list other IDs.

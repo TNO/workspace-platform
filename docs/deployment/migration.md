@@ -8,7 +8,7 @@ No command provisions or operates a remote Cloudflare resource.
 
 ## Safety and format
 
-Exports use a versioned schema-11 JSON manifest, canonical SHA-256 state checksum,
+Exports use a versioned schema-12 JSON manifest, canonical SHA-256 state checksum,
 and authenticated AES-256-GCM encryption. Keys use PBKDF2-SHA256 with 310,000
 iterations and random salt/IV. Supply a high-entropy passphrase of at least
 16 characters through an environment variable, never a command-line value.
@@ -16,13 +16,14 @@ Keep the passphrase separate from the encrypted export.
 
 Each export is limited to 1-10 workspaces, 10,000 rows and 2 MB of state. Include
 both endpoints of every exported share. The format preserves opaque workspace
-and document JSON, revisions, comments, publication, memberships, explicit grants,
+and document JSON, revisions, comments, editing holds, publication, memberships, explicit grants,
 sharing, contentless audit, and privacy policy. It excludes platform credentials,
 invitation tokens/hashes, session configuration, mutation receipts and presence.
 It cannot recognize or redact secrets or personal data embedded in consumer
 JSON; treat the entire encrypted export as sensitive.
-Existing schema-10 manifests are checksum-verified and upgraded with an empty
-comments collection when staged into a schema-11 target.
+Existing schema-10 and schema-11 manifests are checksum-verified and upgraded
+when staged into a schema-12 target. Schema-10 manifests receive an empty
+comments collection; both versions receive an empty editing-holds collection.
 
 Output files are exclusively created with mode `0600`; existing paths are never
 overwritten. Inspect and dry-run print only counts/checksums. They do not print
@@ -156,9 +157,9 @@ Repeated completed rollback is idempotent. Do not edit the database to bypass
 a refusal; use an authorized recovery plan instead.
 
 Deletion tombstones, editing protections and retention policies survive export/restore.
-Editing protections follow explicitly remapped editor identities, so the target
-editor can release them; operators should reconcile abandoned holds during
-cutover. Schema-10 and schema-11 backups import with empty editing protections.
+Editing protections follow explicitly remapped editor identities. After cutover,
+operators should reconcile holds whose originating sessions cannot release them.
+Schema-10 and schema-11 backups import with empty editing protections.
 Restoring a
 post-deletion export must not make deleted documents readable; subsequent
 authorized retention can purge them. Older backups can contain live copies of

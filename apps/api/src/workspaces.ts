@@ -457,7 +457,7 @@ export function createWorkspaceApi({
     if (limited) return limited;
     if (context.req.method === 'GET') {
       const id = context.req.query('id');
-      if (id !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(id)) {
+      if (!id || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(id)) {
         return jsonResponseError(context, 'invalid_request', 400);
       }
       return context.json(await storage.listEditingHolds(workspaceId, actor, documentId, id));

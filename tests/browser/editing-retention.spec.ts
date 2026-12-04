@@ -4,7 +4,9 @@ test('independent editing sessions protect a document until each is explicitly r
   const first = await workspace.openEditor('editor');
   const second = await workspace.openEditor('editor');
   await expect(first.getByText('This editing session protects the server document', { exact: false })).toBeVisible();
-  await expect(second.getByText('Another or interrupted session')).toBeVisible();
+  await expect(second.getByRole('button', { name: 'Release this protection' })).toHaveCount(0);
+  await first.getByRole('button', { name: 'Refresh workspace', exact: true }).click();
+  await expect(first.locator('#document-json')).toBeEditable();
   const screenshot = test.info().outputPath('editing-protection.png');
   await second.locator('.editor').screenshot({ path: screenshot });
   await test.info().attach('Editing protection', { path: screenshot, contentType: 'image/png' });
