@@ -26,3 +26,5 @@ Adopt the same browser SDK in Scenario Spark after PAX validates the consumer in
   asynchronously in IndexedDB; the current local provider requires synchronous
   Storage. An async provider boundary is needed to preserve its capacity and
   durability before safe adoption. No consumer changes or deployment were made.
+- User chose to defer Scenario Spark integration rather than add the async
+  provider now.
