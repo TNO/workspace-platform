@@ -2,6 +2,7 @@ import { open, readFile, stat } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { createManifest, decryptManifest, encryptManifest, MAX_EXPORT_BYTES } from '../packages/migration/src/manifest.js';
 import type { WorkspaceStorage } from '../packages/storage-contract/src/index.js';
+import { LATEST_SCHEMA_VERSION } from '../packages/storage-sql/src/migrations.js';
 import { planMigration } from './migration-mapping.js';
 
 const flags = ['allowInitialize', 'allowExport', 'allowStage', 'allowCommit', 'allowRollback', 'allowGrantRemapping'] as const;
@@ -122,7 +123,9 @@ async function main(): Promise<void> {
     if (command === 'initialize') {
       await storage.migrate(); print({ initialized: true, schemaVersion: await storage.schemaVersion() }); return;
     }
-    if (await storage.schemaVersion() !== 10) throw new Error('The database must be explicitly migrated to schema version 10.');
+    if (await storage.schemaVersion() !== LATEST_SCHEMA_VERSION) {
+      throw new Error(`The database must be explicitly migrated to schema version ${LATEST_SCHEMA_VERSION}.`);
+    }
     if (command === 'export') {
       let ids: unknown;
       try { ids = JSON.parse(required('--workspaces')); } catch { throw new Error('Supply --workspaces as a JSON array of workspace IDs.'); }

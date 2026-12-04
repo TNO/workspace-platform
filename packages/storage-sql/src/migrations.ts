@@ -268,6 +268,42 @@ export const migrations = [
       );
     `,
   },
+  {
+    version: 11,
+    sql: `
+      CREATE TABLE document_comments (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        document_id TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        actor_issuer TEXT NOT NULL,
+        actor_subject TEXT NOT NULL,
+        text TEXT NOT NULL,
+        item_reference TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id, document_id) REFERENCES documents(workspace_id, id) ON DELETE RESTRICT,
+        FOREIGN KEY (document_id, revision) REFERENCES document_revisions(document_id, revision) ON DELETE RESTRICT,
+        FOREIGN KEY (actor_issuer, actor_subject) REFERENCES identities(issuer, subject)
+      );
+      CREATE INDEX document_comments_revision_idx ON document_comments(document_id, revision, created_at, id);
+    `,
+  },
+  {
+    version: 12,
+    sql: `
+      CREATE TABLE document_editing_holds (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        document_id TEXT NOT NULL,
+        issuer TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (workspace_id, document_id) REFERENCES documents(workspace_id, id) ON DELETE RESTRICT,
+        FOREIGN KEY (issuer, subject) REFERENCES identities(issuer, subject)
+      );
+      CREATE INDEX document_editing_holds_document_idx ON document_editing_holds(workspace_id, document_id);
+    `,
+  },
 ] as const;
 
 export const LATEST_SCHEMA_VERSION = migrations.at(-1)?.version ?? 0;

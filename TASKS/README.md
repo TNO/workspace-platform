@@ -28,6 +28,7 @@ The sequence prioritizes a usable contract and local demo, then framework capabi
 - [ ] 0019 Scenario Spark integration *(blocked — needs 0016)*
 - [ ] 0020 Government readiness *(blocked — needs 0013, 0014, 0018, 0019 and authorized approvals)*
 - [ ] 0021 Instance administration *(needs 0005)*
-- [ ] 0022 Document review and comments *(needs 0005, 0006)*
+- [x] 0022 Document review and comments *(needs 0005, 0006)*
+- [x] 0023 Editing retention protection
 
 No task in this backlog authorizes deployment, real-data processing, identity-tenant provisioning, paid resources, or package publication.

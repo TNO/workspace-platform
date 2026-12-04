@@ -124,6 +124,8 @@ body {
 .workspace { margin-top: 2.5rem; border-top: 1px solid var(--mm-border-color); }
 .workspace-list, .document-list { padding: 0; list-style: none; }
 .workspace-list li, .document-list li { margin: 0.75rem 0; overflow-wrap: anywhere; }
+.comment-list li { margin: 1.25rem 0; overflow-wrap: anywhere; }
+.comment-text { white-space: pre-wrap; }
 .account-page dd { margin: 0.25rem 0 1rem; overflow-wrap: anywhere; }
 .administration { margin-top: 2rem; }
 .admin-note { color: var(--mm-text-secondary); }

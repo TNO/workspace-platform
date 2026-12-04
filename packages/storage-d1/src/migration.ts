@@ -12,7 +12,7 @@ import {
   type WorkspaceStorage,
 } from '@workspace-platform/storage-contract';
 import {
-  canonicalJson, migrationColumns, migrationTables, stateChecksum, validateMigrationState,
+  canonicalJson, migrationColumns, migrationTables, stateChecksum, upgradeMigrationState, validateMigrationState,
 } from '@workspace-platform/migration/manifest';
 import { D1AtomicPreconditionError, type D1BatchStatement, type D1SqlDatabase } from './sql-database.js';
 
@@ -62,7 +62,7 @@ function migrationRow(table: MigrationTable, row: Record<string, unknown>): Migr
 function validateCompleteState(state: MigrationState): void {
   validateMigrationState(state);
   for (const table of migrationTables) {
-    for (const row of state.tables[table]) {
+    for (const row of state.tables[table] ?? []) {
       if (migrationColumns[table].some(column => !(column in row))) {
         throw new MigrationValidationError(`Every ${table} row must include all allowed columns.`);
       }
@@ -94,7 +94,7 @@ function jsonInsert(table: MigrationTable, jobId: string): D1BatchStatement {
   };
 }
 
-function assertTargetIdsEmpty(jobId: string, table: 'documents' | 'shares' | 'audit_log'): D1BatchStatement {
+function assertTargetIdsEmpty(jobId: string, table: 'documents' | 'document_comments' | 'document_editing_holds' | 'shares' | 'audit_log'): D1BatchStatement {
   return assertStatement(`NOT EXISTS (
     SELECT 1 FROM ${table} existing
     WHERE existing.id IN (
@@ -142,7 +142,7 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
     )) {
       throw new RevisionConflictError();
     }
-    for (const table of ['documents', 'shares', 'audit_log'] as const) {
+    for (const table of ['documents', 'document_comments', 'document_editing_holds', 'shares', 'audit_log'] as const) {
       const ids = state.tables[table].map(row => String(row.id));
       for (let offset = 0; offset < ids.length; offset += 100) {
         const page = ids.slice(offset, offset + 100);
@@ -170,7 +170,7 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
       throw new MigrationValidationError('Select one to ten unique workspace IDs.');
     }
     const version = await currentSchemaVersion();
-    if (version !== 10) throw new MigrationValidationError('Migration export requires schema version 10.');
+    if (version !== 12) throw new MigrationValidationError('Migration export requires schema version 12.');
     const inIds = placeholders(workspaceIds.length);
     const parameters = workspaceIds;
     const rows = {} as Record<MigrationTable, MigrationRow[]>;
@@ -188,6 +188,8 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
     rows.documents = sorted(await selectTable('documents', `workspace_id IN (${inIds})`, parameters));
     rows.document_revisions = sorted(await selectTable('document_revisions',
       `document_id IN (SELECT id FROM documents WHERE workspace_id IN (${inIds}))`, parameters));
+    rows.document_comments = sorted(await selectTable('document_comments', `workspace_id IN (${inIds})`, parameters));
+    rows.document_editing_holds = sorted(await selectTable('document_editing_holds', `workspace_id IN (${inIds})`, parameters));
     rows.document_grants = sorted(await selectTable('document_grants', `workspace_id IN (${inIds})`, parameters));
     const shares = await selectTable('shares',
       `source_workspace_id IN (${inIds}) OR target_workspace_id IN (${inIds})`,
@@ -208,7 +210,9 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
         FROM document_revisions revisions JOIN documents ON documents.id = revisions.document_id
         WHERE documents.workspace_id IN (${inIds})`, parameters],
       [`SELECT issuer, subject FROM document_grants WHERE workspace_id IN (${inIds})`, parameters],
+      [`SELECT issuer, subject FROM document_editing_holds WHERE workspace_id IN (${inIds})`, parameters],
       [`SELECT actor_issuer AS issuer, actor_subject AS subject FROM audit_log WHERE workspace_id IN (${inIds})`, parameters],
+      [`SELECT actor_issuer AS issuer, actor_subject AS subject FROM document_comments WHERE workspace_id IN (${inIds})`, parameters],
       [`SELECT updated_by_issuer AS issuer, updated_by_subject AS subject FROM workspace_privacy
         WHERE workspace_id IN (${inIds})`, parameters],
     ] as const;
@@ -231,7 +235,7 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
       throw new MigrationValidationError('A referenced identity does not exist.');
     }
     rows.identities = sorted(identities.map(identity => migrationRow('identities', identity)));
-    const state: MigrationState = { schemaVersion: 10, tables: rows };
+    const state: MigrationState = { schemaVersion: 12, tables: rows };
     validateCompleteState(state);
     return state;
   }
@@ -248,7 +252,7 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
     },
     async validateMigration(state, operator) {
       operatorName(operator);
-      await validateTarget(state);
+      await validateTarget(upgradeMigrationState(state));
     },
     async stageMigration(input) {
       const operator = operatorName(input.operator);
@@ -257,10 +261,10 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
         throw new MigrationValidationError('Invalid migration staging request.');
       }
       validateMigrationState(input.state);
-      const state = input.state;
-      const checksum = stateChecksum(state);
+      const checksum = stateChecksum(input.state);
       if (checksum !== input.checksum) throw new MigrationValidationError('Migration checksum does not match.');
-      const stateJson = JSON.stringify(state);
+      const state = upgradeMigrationState(input.state);
+      const stateJson = JSON.stringify(input.state);
       const workspaceIds = state.tables.workspaces.map(row => String(row.id));
       const existing = await getJob(input.id);
       if (existing) {
@@ -283,7 +287,7 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
           },
           assertSchemaVersion(state.schemaVersion),
           assertTargetWorkspacesEmpty(input.id),
-          ...(['documents', 'shares', 'audit_log'] as const)
+          ...(['documents', 'document_comments', 'document_editing_holds', 'shares', 'audit_log'] as const)
             .map(table => assertTargetIdsEmpty(input.id, table)),
           migrationAudit(randomUUID(), input.id, operator, 'migration.stage', input.recordedAt),
         ]);
@@ -314,10 +318,12 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
       } catch {
         throw new MigrationValidationError('Stored migration state is invalid.');
       }
-      validateCompleteState(state);
+      validateMigrationState(state);
       if (stateChecksum(state) !== job.checksum) {
         throw new MigrationValidationError('Stored migration checksum does not match.');
       }
+      state = upgradeMigrationState(state);
+      validateCompleteState(state);
       const workspaceIds = state.tables.workspaces.map(row => String(row.id));
       if (JSON.stringify(workspaceIds) !== job.workspace_ids_json) {
         throw new MigrationValidationError('Stored migration workspace scope is invalid.');
@@ -345,7 +351,7 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
           [id, job.checksum]),
         assertSchemaVersion(state.schemaVersion),
         assertTargetWorkspacesEmpty(id),
-        ...(['documents', 'shares', 'audit_log'] as const)
+        ...(['documents', 'document_comments', 'document_editing_holds', 'shares', 'audit_log'] as const)
           .map(table => assertTargetIdsEmpty(id, table)),
         assertStatement(`NOT EXISTS (
           SELECT 1 FROM json_each(?) incoming JOIN identities existing
@@ -432,7 +438,7 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
             idsJson, idsJson,
           );
           for (const table of [
-            'document_presence', 'document_grants', 'change_log', 'mutation_receipts',
+            'document_comments', 'document_editing_holds', 'document_presence', 'document_grants', 'change_log', 'mutation_receipts',
             'rate_limit_windows', 'workspace_privacy',
           ]) {
             await database.run(`DELETE FROM ${table} WHERE workspace_id IN (SELECT value FROM json_each(?))`, idsJson);
@@ -452,6 +458,8 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
               AND NOT EXISTS (SELECT 1 FROM memberships WHERE issuer = identities.issuer AND subject = identities.subject)
               AND NOT EXISTS (SELECT 1 FROM documents WHERE created_by_issuer = identities.issuer AND created_by_subject = identities.subject)
               AND NOT EXISTS (SELECT 1 FROM document_revisions WHERE created_by_issuer = identities.issuer AND created_by_subject = identities.subject)
+              AND NOT EXISTS (SELECT 1 FROM document_comments WHERE actor_issuer = identities.issuer AND actor_subject = identities.subject)
+              AND NOT EXISTS (SELECT 1 FROM document_editing_holds WHERE issuer = identities.issuer AND subject = identities.subject)
               AND NOT EXISTS (SELECT 1 FROM document_grants WHERE issuer = identities.issuer AND subject = identities.subject)
               AND NOT EXISTS (SELECT 1 FROM audit_log WHERE actor_issuer = identities.issuer AND actor_subject = identities.subject)
               AND NOT EXISTS (SELECT 1 FROM invitations WHERE invited_by_issuer = identities.issuer AND invited_by_subject = identities.subject)

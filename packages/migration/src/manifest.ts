@@ -10,6 +10,8 @@ export const migrationColumns = {
   memberships: ['workspace_id', 'issuer', 'subject', 'role', 'active', 'created_at'],
   documents: ['id', 'workspace_id', 'revision', 'published_revision', 'content_json', 'created_by_issuer', 'created_by_subject', 'created_at', 'updated_at', 'deleted_at'],
   document_revisions: ['document_id', 'revision', 'content_json', 'created_by_issuer', 'created_by_subject', 'created_at'],
+  document_comments: ['id', 'workspace_id', 'document_id', 'revision', 'actor_issuer', 'actor_subject', 'text', 'item_reference', 'created_at'],
+  document_editing_holds: ['id', 'workspace_id', 'document_id', 'issuer', 'subject', 'created_at'],
   document_grants: ['workspace_id', 'document_id', 'issuer', 'subject', 'permission'],
   shares: ['id', 'source_workspace_id', 'target_workspace_id', 'document_id', 'allow_fork', 'status', 'created_at'],
   audit_log: ['id', 'workspace_id', 'actor_issuer', 'actor_subject', 'action', 'entity_id', 'outcome', 'created_at'],
@@ -18,10 +20,11 @@ export const migrationColumns = {
 export const migrationTables = Object.keys(migrationColumns) as MigrationTable[];
 const primaryKeys: Record<MigrationTable, string[]> = {
   identities: ['issuer', 'subject'], workspaces: ['id'], memberships: ['workspace_id', 'issuer', 'subject'],
-  documents: ['id'], document_revisions: ['document_id', 'revision'], document_grants: ['document_id', 'issuer', 'subject'],
+  documents: ['id'], document_revisions: ['document_id', 'revision'], document_comments: ['id'],
+  document_editing_holds: ['id'], document_grants: ['document_id', 'issuer', 'subject'],
   shares: ['id'], audit_log: ['id'], workspace_privacy: ['workspace_id'],
 };
-const nullable = new Set(['verified_email', 'registered_at', 'last_seen_at', 'published_revision', 'deleted_at', 'retention_days', 'purge_after_days']);
+const nullable = new Set(['verified_email', 'registered_at', 'last_seen_at', 'published_revision', 'deleted_at', 'retention_days', 'purge_after_days', 'item_reference']);
 const integers = new Set(['version', 'revision', 'published_revision', 'directory_listed', 'active', 'allow_fork', 'retention_days', 'purge_after_days', 'legal_hold']);
 const booleans = new Set(['directory_listed', 'active', 'allow_fork', 'legal_hold']);
 
@@ -63,14 +66,17 @@ export function stateChecksum(state: MigrationState): string {
 }
 
 export function validateMigrationState(value: unknown): asserts value is MigrationState {
-  if (!record(value) || value.schemaVersion !== 10 || !record(value.tables)
+  if (!record(value) || (value.schemaVersion !== 10 && value.schemaVersion !== 11 && value.schemaVersion !== 12) || !record(value.tables)
     || Object.keys(value).some(key => !['schemaVersion', 'tables'].includes(key))
-    || Object.keys(value.tables).length !== migrationTables.length
     || Buffer.byteLength(JSON.stringify(value)) > MAX_EXPORT_BYTES) {
     throw new MigrationValidationError('Unsupported or oversized migration state.');
   }
+  const tablesForVersion = migrationTables.filter(table =>
+    !(value.schemaVersion === 10 && table === 'document_comments')
+    && !(value.schemaVersion !== 12 && table === 'document_editing_holds'));
+  if (Object.keys(value.tables).length !== tablesForVersion.length) throw new MigrationValidationError('Unsupported migration tables.');
   let count = 0;
-  for (const table of migrationTables) {
+  for (const table of tablesForVersion) {
     const rows = value.tables[table];
     if (!Array.isArray(rows) || (count += rows.length) > 10_000) throw new MigrationValidationError('Migration row limit exceeded.');
     const keys = new Set<string>();
@@ -109,7 +115,7 @@ export function validateMigrationState(value: unknown): asserts value is Migrati
   const identity = (row: MigrationState['tables']['identities'][number], prefix = '') => JSON.stringify([row[`${prefix}issuer`], row[`${prefix}subject`]]);
   const identities = new Set(tables.identities.map(row => identity(row)));
   if (identities.size !== tables.identities.length) throw new MigrationValidationError('Duplicate migration identity.');
-  for (const table of migrationTables) for (const row of tables[table]) {
+  for (const table of tablesForVersion) for (const row of tables[table]) {
     for (const prefix of ['', 'owner_', 'created_by_', 'actor_', 'updated_by_']) {
       if (`${prefix}issuer` in row && (typeof row[`${prefix}issuer`] !== 'string'
         || typeof row[`${prefix}subject`] !== 'string' || !row[`${prefix}issuer`] || !row[`${prefix}subject`]
@@ -120,7 +126,7 @@ export function validateMigrationState(value: unknown): asserts value is Migrati
   const workspaceIds = new Set(tables.workspaces.map(row => row.id));
   const documents = new Map(tables.documents.map(row => [row.id, row]));
   if (workspaceIds.size !== tables.workspaces.length || documents.size !== tables.documents.length) throw new MigrationValidationError('Duplicate migration object.');
-  for (const table of migrationTables) for (const row of tables[table]) {
+  for (const table of tablesForVersion) for (const row of tables[table]) {
     if ('workspace_id' in row && !workspaceIds.has(row.workspace_id)) throw new MigrationValidationError('Unknown workspace reference.');
     if ('document_id' in row && !documents.has(row.document_id)) throw new MigrationValidationError('Unknown document reference.');
     if ('workspace_id' in row && 'document_id' in row && documents.get(row.document_id)?.workspace_id !== row.workspace_id) {
@@ -158,6 +164,20 @@ export function validateMigrationState(value: unknown): asserts value is Migrati
       throw new MigrationValidationError('Invalid document grant.');
     }
   }
+  for (const row of tables.document_comments ?? []) {
+    if (!tables.document_revisions.some(revision => revision.document_id === row.document_id && revision.revision === row.revision)
+      || typeof row.text !== 'string' || !row.text.trim() || row.text.length > 4000
+      || !(row.item_reference === null || typeof row.item_reference === 'string'
+        && row.item_reference.length > 0 && row.item_reference.length <= 512)) {
+      throw new MigrationValidationError('Invalid document comment.');
+    }
+  }
+  for (const row of tables.document_editing_holds ?? []) {
+    if (typeof row.id !== 'string'
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(row.id)) {
+      throw new MigrationValidationError('Invalid editing hold.');
+    }
+  }
   const activeShares = new Set<string>();
   for (const row of tables.shares) {
     if (!workspaceIds.has(row.source_workspace_id) || !workspaceIds.has(row.target_workspace_id)
@@ -174,6 +194,15 @@ export function validateMigrationState(value: unknown): asserts value is Migrati
   for (const row of tables.workspace_privacy) {
     if ((row.retention_days === null) !== (row.purge_after_days === null)) throw new MigrationValidationError('Invalid retention policy.');
   }
+}
+
+export function upgradeMigrationState(state: MigrationState): MigrationState {
+  validateMigrationState(state);
+  if (state.schemaVersion === 12) return state;
+  return {
+    schemaVersion: 12,
+    tables: { ...state.tables, ...(state.schemaVersion === 10 ? { document_comments: [] } : {}), document_editing_holds: [] },
+  };
 }
 
 export function createManifest(state: MigrationState, createdAt = new Date().toISOString()): MigrationManifest {

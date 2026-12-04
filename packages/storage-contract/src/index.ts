@@ -187,6 +187,26 @@ export interface WorkspaceDocument extends DocumentRecord {
   permission: 'read' | 'edit';
 }
 
+export interface DocumentComment {
+  id: string;
+  documentId: string;
+  revision: number;
+  authorName: string;
+  text: string;
+  itemReference: string | null;
+  createdAt: string;
+}
+
+export interface AddDocumentComment {
+  workspaceId: string;
+  documentId: string;
+  revision: number;
+  actor: IdentityKey;
+  text: string;
+  itemReference: string | null;
+  createdAt: string;
+}
+
 export interface SaveDocument {
   workspaceId: string;
   documentId: string;
@@ -270,6 +290,14 @@ export interface RetentionPlan {
   hasMore: boolean;
 }
 
+export interface EditingHold {
+  id: string;
+  documentId: string;
+  actor: IdentityKey;
+  actorName: string;
+  createdAt: string;
+}
+
 export interface PersonalDataExport {
   formatVersion: 1;
   exportedAt: string;
@@ -278,7 +306,7 @@ export interface PersonalDataExport {
 }
 
 export type MigrationTable = 'identities' | 'workspaces' | 'memberships' | 'documents'
-  | 'document_revisions' | 'document_grants' | 'shares' | 'audit_log' | 'workspace_privacy';
+  | 'document_revisions' | 'document_comments' | 'document_editing_holds' | 'document_grants' | 'shares' | 'audit_log' | 'workspace_privacy';
 export type MigrationRow = Record<string, string | number | null>;
 
 export interface MigrationState {
@@ -330,6 +358,9 @@ interface WorkspaceStorageOperations {
   forkReceivedDocument(workspaceId: string, shareId: string, actor: IdentityKey, documentId: string): DocumentRecord;
   updatePresence(workspaceId: string, documentId: string, actor: IdentityKey, now: string): void;
   listPresence(workspaceId: string, documentId: string, actor: IdentityKey, now: string): DocumentPresence[];
+  createEditingHold(workspaceId: string, documentId: string, actor: IdentityKey, id: string, createdAt: string): void;
+  listEditingHolds(workspaceId: string, actor: IdentityKey, documentId?: string, holdId?: string): EditingHold[];
+  releaseEditingHold(workspaceId: string, id: string, actor: IdentityKey, operator: boolean, documentId?: string): void;
   setMembership(input: SetWorkspaceMembership): WorkspaceMembership | null;
   createInvitation(input: CreateInvitation): InvitationRecord;
   getInvitation(id: string): InvitationRecord | null;
@@ -350,6 +381,8 @@ interface WorkspaceStorageOperations {
     revision: number,
     actor: IdentityKey,
   ): DocumentRecord | null;
+  listDocumentComments(workspaceId: string, documentId: string, revision: number, actor: IdentityKey, offset: number): DocumentComment[] | null;
+  addDocumentComment(input: AddDocumentComment): DocumentComment | null;
   grantDocumentAccess(input: GrantDocumentAccess): void;
   publishDocument(input: PublishDocument): void;
   deleteDocument(input: DeleteDocument): void;

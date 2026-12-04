@@ -159,7 +159,7 @@ test('operator commands require explicit policy, dry-run without mutation and re
     const target = createSqliteStorage(new DatabaseSync(targetPath));
     try {
       await source.migrate();
-      assert.equal(await target.schemaVersion(), 10);
+      assert.equal(await target.schemaVersion(), 12);
       await source.registerUser(sourceOwner, '2030-01-01T00:00:00.000Z');
       await target.registerUser(targetOwner, '2030-01-01T00:00:00.000Z', undefined, 'Verified target');
       await source.createWorkspace({ id: 'source', name: 'Confidential migration fixture', owner: sourceOwner });
@@ -167,6 +167,8 @@ test('operator commands require explicit policy, dry-run without mutation and re
         workspaceId: 'source', documentId: 'document', actor: sourceOwner,
         mutationId: 'create', expectedRevision: null, content: { opaque: 'private-consumer-content' }
       });
+      await source.createEditingHold('source', 'document', sourceOwner,
+        '00000000-0000-4000-8000-000000000005', '2030-01-01T00:00:00.000Z');
     } finally { await source.close(); await target.close(); }
     await writeFile(policyPath, JSON.stringify({ version: 1 }), { mode: 0o600 });
     const exportArgs = ['--workspaces', '["source"]', '--output', encryptedPath, '--passphrase-env', 'TEST_MIGRATION_KEY'];
@@ -211,6 +213,8 @@ test('operator commands require explicit policy, dry-run without mutation and re
       assert.equal(await migrated.getMembership('destination', sourceOwner), null);
       assert.deepEqual((await migrated.getReadableDocument('destination', 'document', targetOwner, 'draft'))?.content,
         { opaque: 'private-consumer-content' });
+      assert.equal((await migrated.listEditingHolds('destination', targetOwner, 'document'))[0]?.id,
+        '00000000-0000-4000-8000-000000000005');
       const state = await migrated.exportMigration(['destination'], 'os:fixture');
       assert.equal(state.tables.documents[0].created_by_subject, sourceOwner.subject);
     } finally { await migrated.close(); }

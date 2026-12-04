@@ -3,7 +3,7 @@ import {
   MigrationValidationError, PrivacyPolicyError, RevisionConflictError,
   type MigrationState, type MigrationTable, type MigrationRow, type WorkspaceStorage, type MigrationReceipt,
 } from '@workspace-platform/storage-contract';
-import { canonicalJson, migrationColumns, stateChecksum, validateMigrationState } from '@workspace-platform/migration/manifest';
+import { canonicalJson, migrationColumns, stateChecksum, upgradeMigrationState, validateMigrationState } from '@workspace-platform/migration/manifest';
 import { accessChanged, type OperationsSql, type Transaction, type SqlValue } from './operations.js';
 
 type MigrationMethods = Pick<WorkspaceStorage, 'exportMigration' | 'validateMigration' | 'stageMigration' | 'commitMigration' | 'rollbackMigration'>;
@@ -35,7 +35,7 @@ export function createMigrationOperations(db: OperationsSql, transaction: Transa
     };
     tables.workspaces = await load('workspaces', `id IN (${selected})`, workspaceIds);
     if (tables.workspaces.length !== workspaceIds.length) throw new MigrationValidationError('A selected workspace does not exist.');
-    for (const table of ['memberships', 'documents', 'document_grants', 'audit_log', 'workspace_privacy'] as const) {
+    for (const table of ['memberships', 'documents', 'document_comments', 'document_editing_holds', 'document_grants', 'audit_log', 'workspace_privacy'] as const) {
       tables[table] = await load(table, `workspace_id IN (${selected})`, workspaceIds);
     }
     tables.document_revisions = await load('document_revisions',
@@ -84,7 +84,7 @@ export function createMigrationOperations(db: OperationsSql, transaction: Transa
     validateMigrationState(state);
     if (await schemaVersion() !== state.schemaVersion) throw new MigrationValidationError('Source and target schema versions differ.');
     await ensureEmpty(state.tables.workspaces.map(row => String(row.id)));
-    for (const table of ['documents', 'shares', 'audit_log'] as const) {
+    for (const table of ['documents', 'document_comments', 'document_editing_holds', 'shares', 'audit_log'] as const) {
       for (let offset = 0; offset < state.tables[table].length; offset += 100) {
         const ids = state.tables[table].slice(offset, offset + 100).map(row => row.id);
         if (await db.prepare(`SELECT id FROM ${table} WHERE id IN (${placeholders(ids)}) LIMIT 1`).get(...ids)) throw new RevisionConflictError();
@@ -108,24 +108,25 @@ export function createMigrationOperations(db: OperationsSql, transaction: Transa
     },
     async validateMigration(state, actor) {
       operator(actor);
-      await transaction(() => validateTarget(state));
+      await transaction(() => validateTarget(upgradeMigrationState(state)));
     },
     async stageMigration(input) {
       operator(input.operator);
       validateMigrationState(input.state);
       if (!input.id || input.id.length > 100 || input.checksum !== stateChecksum(input.state)) throw new MigrationValidationError('Invalid migration ID or checksum.');
+      const state = upgradeMigrationState(input.state);
       return transaction(async () => {
         const previous = await db.prepare('SELECT * FROM migration_jobs WHERE id = ?').get(input.id);
         if (previous) {
           if (previous.checksum !== input.checksum) throw new RevisionConflictError();
           return receipt(previous);
         }
-        const ids = input.state.tables.workspaces.map(row => String(row.id));
-        await validateTarget(input.state);
+        const ids = state.tables.workspaces.map(row => String(row.id));
+        await validateTarget(state);
         await db.prepare(`INSERT INTO migration_jobs
           (id, checksum, state_json, workspace_ids_json, added_identities_json, applied_checksum, status, operator, created_at, updated_at)
           VALUES (?, ?, ?, ?, '[]', NULL, 'staged', ?, ?, ?)`)
-          .run(input.id, input.checksum, JSON.stringify(input.state), JSON.stringify(ids), input.operator, input.recordedAt, input.recordedAt);
+          .run(input.id, input.checksum, JSON.stringify(state), JSON.stringify(ids), input.operator, input.recordedAt, input.recordedAt);
         await migrationAudit(input.id, input.operator, 'migration.stage', input.recordedAt);
         return receipt(await job(input.id));
       });
@@ -154,7 +155,7 @@ export function createMigrationOperations(db: OperationsSql, transaction: Transa
         for (const row of state.tables.documents) {
           await db.prepare('UPDATE documents SET published_revision = ? WHERE id = ?').run(row.published_revision, row.id);
         }
-        for (const table of ['document_grants', 'shares', 'audit_log', 'workspace_privacy'] as const) {
+        for (const table of ['document_comments', 'document_editing_holds', 'document_grants', 'shares', 'audit_log', 'workspace_privacy'] as const) {
           for (const row of state.tables[table]) await insert(table, row);
         }
         for (const workspaceId of ids) await accessChanged(db, workspaceId, at);
@@ -179,7 +180,7 @@ export function createMigrationOperations(db: OperationsSql, transaction: Transa
           if (stateChecksum(await exportState(ids)) !== current.applied_checksum
             || await db.prepare(`SELECT id FROM invitations WHERE workspace_id IN (${selected}) LIMIT 1`).get(...ids)) throw new RevisionConflictError();
           await db.prepare(`DELETE FROM shares WHERE source_workspace_id IN (${selected}) OR target_workspace_id IN (${selected})`).run(...ids, ...ids);
-          for (const table of ['document_presence', 'document_grants', 'change_log', 'mutation_receipts', 'rate_limit_windows', 'workspace_privacy']) {
+          for (const table of ['document_comments', 'document_editing_holds', 'document_presence', 'document_grants', 'change_log', 'mutation_receipts', 'rate_limit_windows', 'workspace_privacy']) {
             await db.prepare(`DELETE FROM ${table} WHERE workspace_id IN (${selected})`).run(...ids);
           }
           await db.prepare(`UPDATE documents SET published_revision = NULL WHERE workspace_id IN (${selected})`).run(...ids);

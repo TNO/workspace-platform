@@ -9,7 +9,7 @@ data. No official policy or duration is inferred by the framework.
 
 Authenticated users can download their own profile and workspace-membership
 metadata through Account details or `GET /api/v1/me/privacy-export`. The export
-is bounded to 100 memberships/1 MB, excludes document bodies and unrelated
+is bounded to 100 memberships/1 MB, excludes document bodies, comments and unrelated
 profiles, and uses `Cache-Control: no-store`. It fails rather than silently
 truncating. Ordinary document/collection export still requires document access;
 privileged [operator migration](migration.md) is a separate flow.
@@ -39,14 +39,35 @@ Retention measures inactivity from the document's last update. Eligible live
 documents are soft-deleted first, publication is cleared and source sharing is
 revoked. An already deleted document becomes purge-eligible only after the
 configured grace measured from its deletion timestamp. Normal authorized manual
-soft-deletion remains available without configuring automatic retention.
+soft-deletion remains available without configuring automatic retention. Adding
+a comment does not reset the document's inactivity period.
+
+Opening an editable document in the managed editor creates a persistent editing
+protection before editing is enabled. Retention neither deletes nor purges a
+document while any editing protection exists, even after a browser closes or
+disconnects. Each editing session has its own protection and editors explicitly
+release their own protections when finished. Concurrent editing remains allowed;
+this is not a lock or an authorization grant. An editor can also release a
+protection left by one of their interrupted sessions. The separately authorized
+privacy operator can list and clear abandoned protections in workspace privacy
+settings; check with the editor first, because the next retention batch may then
+delete the document. Revoked editors may need an operator to release their holds.
+
+Protection preserves the server document, **not unsaved text in the browser**.
+Save or copy unsaved work before closing the page. A manual document deletion or
+an authorized migration rollback can still remove a protected document; an
+editing protection is not a legal hold. If an operator removes a protection
+while the page remains open, the editor detects it on the next access/presence
+check or save attempt, disables editing and retains any text in the open page.
+Existing tabs and consumers must use the updated API to acquire protection:
+older versions do not protect their edits.
 
 A legal hold blocks manual deletion, retention deletion, purge and destructive
 rollback of a committed migration containing that workspace. Holds and policy
 travel with operator migrations. Releasing a hold requires a separately
 authorized policy update; it does not run cleanup.
 
-Purge removes the document's live/revision data, its grants, shares, presence,
+Purge removes the document's live/revision data and comments, its grants, shares, presence,
 change rows and document-specific mutation receipts. Other documents' receipts
 are retained. Access-change signals invalidate stale client access snapshots.
 Audit retains contentless action/actor metadata rather than deleted bodies.

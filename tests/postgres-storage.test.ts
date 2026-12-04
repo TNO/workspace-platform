@@ -105,6 +105,47 @@ test('upgrades an initial PostgreSQL schema without losing workspace data', { sk
   assert.deepEqual((await database.getWorkspace(workspaceId))?.owner, owner);
 });
 
+test('PostgreSQL serializes editing holds against retention deletion', { skip, timeout: 120_000 }, async () => {
+  const database = requireStorage();
+  const concurrent = newPool();
+  const { owner, workspaceId } = await createWorkspace('Editing hold race');
+  await database.setPrivacyPolicy({ workspaceId, actor: owner, version: 0, retentionDays: 1,
+    purgeAfterDays: 1, legalHold: false, updatedAt: '2020-01-01T00:00:00.000Z' });
+  for (let index = 0; index < 5; index++) {
+    const documentId = randomUUID();
+    const id = randomUUID();
+    await database.saveDocument({ workspaceId, documentId, actor: owner, mutationId: randomUUID(),
+      expectedRevision: null, content: {}, updatedAt: '2020-01-01T00:00:00.000Z' });
+    const [hold] = await Promise.allSettled([
+      concurrent.createEditingHold(workspaceId, documentId, owner, id, '2024-01-01T00:00:00.000Z'),
+      database.runRetention(workspaceId, owner, 1, '2024-01-01T00:00:00.000Z', 25),
+    ]);
+    if (hold.status === 'fulfilled') {
+      assert.ok(await database.getReadableDocument(workspaceId, documentId, owner, 'draft'));
+      assert.equal((await database.listEditingHolds(workspaceId, owner, documentId))[0]?.id, id);
+    } else {
+      assert.equal(await database.getReadableDocument(workspaceId, documentId, owner, 'draft'), null);
+    }
+  }
+});
+
+test('PostgreSQL comments respect revision access and membership revocation', { skip }, async () => {
+  const database = requireStorage();
+  const { owner, workspaceId } = await createWorkspace('Comment authorization');
+  const editor = { issuer: owner.issuer, subject: randomUUID() };
+  const documentId = randomUUID();
+  await database.setMembership({ workspaceId, actor: owner, member: editor, role: 'editor' });
+  await database.saveDocument({ workspaceId, documentId, actor: owner, mutationId: randomUUID(), expectedRevision: null, content: {} });
+  await database.grantDocumentAccess({ workspaceId, documentId, actor: owner, grantee: editor, permission: 'edit', granted: true });
+  const input = { workspaceId, documentId, revision: 1, actor: editor, text: 'Review', itemReference: null,
+    createdAt: '2030-01-01T00:00:00.000Z' };
+  assert.equal((await database.addDocumentComment(input))?.text, 'Review');
+  assert.equal((await database.listDocumentComments(workspaceId, documentId, 1, editor, 0))?.[0].text, 'Review');
+  await database.setMembership({ workspaceId, actor: owner, member: editor, role: null });
+  assert.equal(await database.listDocumentComments(workspaceId, documentId, 1, editor, 0), null);
+  assert.equal(await database.addDocumentComment(input), null);
+});
+
 test('rolls back audit rows when a document compare-and-swap fails', { skip }, async () => {
   const database = requireStorage();
   const { owner, workspaceId } = await createWorkspace('Synthetic rollback fixture');

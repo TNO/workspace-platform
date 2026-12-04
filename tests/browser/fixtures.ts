@@ -105,6 +105,7 @@ export const test = base.extend<{ workspace: Omit<Fixture, 'storage' | 'api'> & 
           await expect(page.locator('.workspace h2')).toHaveText('Concurrent editing');
           await page.getByRole('button', { name: 'Shared draft', exact: true }).click();
           await expect(page.locator('#document-json')).toBeEditable();
+          await expect(page.getByRole('button', { name: 'Refresh workspace', exact: true })).toBeEnabled();
           return page;
         },
       });

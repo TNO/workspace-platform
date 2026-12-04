@@ -76,6 +76,7 @@ async function retentionPlan(
   const purgeDate = new Date(now - current.purgeAfterDays! * 86_400_000).toISOString();
   const rows = await database.all(`
     SELECT id, revision, deleted_at FROM documents WHERE workspace_id = ?
+      AND NOT EXISTS (SELECT 1 FROM document_editing_holds h WHERE h.workspace_id = documents.workspace_id AND h.document_id = documents.id)
       AND ((deleted_at IS NULL AND updated_at <= ?) OR (deleted_at IS NOT NULL AND deleted_at <= ?))
     ORDER BY id LIMIT ?
   `, workspaceId, retentionDate, purgeDate, batchLimit + 1);
@@ -136,6 +137,8 @@ export function createD1PrivacyStorage(database: D1SqlDatabase, base: BaseStorag
               await database.run('DELETE FROM shares WHERE source_workspace_id = ? AND document_id = ?',
                 workspaceId, candidate.documentId);
               await database.run('DELETE FROM document_presence WHERE workspace_id = ? AND document_id = ?',
+                workspaceId, candidate.documentId);
+              await database.run('DELETE FROM document_comments WHERE workspace_id = ? AND document_id = ?',
                 workspaceId, candidate.documentId);
               await database.run('DELETE FROM document_grants WHERE workspace_id = ? AND document_id = ?',
                 workspaceId, candidate.documentId);

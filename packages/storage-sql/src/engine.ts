@@ -16,6 +16,7 @@ import type {
   CreateShare,
   CreateWorkspace,
   DocumentRecord,
+  DocumentComment,
   GrantDocumentAccess,
   DeleteDocument,
   InvitationRecord,
@@ -322,6 +323,31 @@ export function createSqlEngine(db: SqlDatabase): SqlEngineStorage {
     const row = await db.get('SELECT * FROM identities WHERE issuer = ? AND subject = ?', actor.issuer, actor.subject);
     return row ? userRecord(row) : null;
   };
+
+  const commentAccess = `
+    SELECT d.id AS document_id, d.workspace_id FROM documents d
+    JOIN memberships m ON m.workspace_id = ? AND m.issuer = ? AND m.subject = ? AND m.active = 1
+    LEFT JOIN document_grants g ON g.workspace_id = d.workspace_id AND g.document_id = d.id
+      AND g.issuer = m.issuer AND g.subject = m.subject
+    WHERE d.id = ? AND d.deleted_at IS NULL AND (
+      d.workspace_id = m.workspace_id AND (
+        d.revision = ? AND (d.created_by_issuer = m.issuer AND d.created_by_subject = m.subject OR g.issuer IS NOT NULL)
+        OR d.published_revision = ? AND (m.role <> 'admin' OR g.issuer IS NOT NULL)
+      )
+      OR d.workspace_id <> m.workspace_id AND m.role <> 'admin' AND d.published_revision = ?
+        AND EXISTS (SELECT 1 FROM shares s WHERE s.source_workspace_id = d.workspace_id
+          AND s.target_workspace_id = m.workspace_id AND s.document_id = d.id AND s.status = 'accepted')
+    )
+  `;
+  const commentAccessParameters = (workspaceId: string, documentId: string, revision: number, actor: IdentityKey) =>
+    [workspaceId, actor.issuer, actor.subject, documentId, revision, revision, revision];
+
+  const commentRecord = (row: SqlRow): DocumentComment => ({
+    id: rowString(row, 'id'), documentId: rowString(row, 'document_id'), revision: rowNumber(row, 'revision'),
+    authorName: rowString(row, 'author_name'),
+    text: rowString(row, 'text'), itemReference: row.item_reference === null ? null : rowString(row, 'item_reference'),
+    createdAt: rowString(row, 'created_at'),
+  });
 
   const storage: SqlEngineStorage = {
     ...createPrivacyOperations(db, transaction, { getUser, listWorkspaces: actor => storage.listWorkspaces(actor) }),
@@ -781,6 +807,66 @@ export function createSqlEngine(db: SqlDatabase): SqlEngineStorage {
         }));
       });
     },
+    async createEditingHold(workspaceId, documentId, actor, id, createdAt) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(id)
+        || !Number.isFinite(Date.parse(createdAt))) throw new Error('Invalid editing hold.');
+      await transaction(async () => {
+        const document = await db.get(`SELECT created_by_issuer, created_by_subject FROM documents
+          WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL`, workspaceId, documentId);
+        const creator = document && document.created_by_issuer === actor.issuer && document.created_by_subject === actor.subject;
+        if (!document || !await actorHasMembership(db, workspaceId, actor, ['owner', 'admin', 'editor', 'member'])
+          || (!creator && !await documentGrant(db, workspaceId, documentId, actor, 'edit'))) throw new AuthorizationError();
+        const existing = await db.get('SELECT workspace_id, document_id, issuer, subject FROM document_editing_holds WHERE id = ?', id);
+        if (existing) {
+          if (existing.workspace_id !== workspaceId || existing.document_id !== documentId
+            || existing.issuer !== actor.issuer || existing.subject !== actor.subject) throw new RevisionConflictError();
+          await db.run('UPDATE document_editing_holds SET created_at = created_at WHERE id = ?', id);
+          return;
+        }
+        await db.run(`INSERT INTO document_editing_holds (id, workspace_id, document_id, issuer, subject, created_at)
+          VALUES (?, ?, ?, ?, ?, ?)`, id, workspaceId, documentId, actor.issuer, actor.subject, createdAt);
+        await insertAudit(db, { workspaceId, actor, action: 'document.editing-hold.create', entityId: documentId, createdAt });
+      });
+    },
+    async listEditingHolds(workspaceId, actor, documentId, holdId) {
+      if (documentId === undefined) {
+        if (!await actorHasMembership(db, workspaceId, actor, ['owner', 'admin'])) throw new AuthorizationError();
+      } else if (!await actorHasMembership(db, workspaceId, actor, ['owner', 'admin', 'editor', 'member'])) {
+        throw new AuthorizationError();
+      }
+      const rows = documentId === undefined
+        ? await db.all(`SELECT h.id, h.document_id, h.created_at, h.issuer, h.subject, i.display_name FROM document_editing_holds h
+          JOIN identities i ON i.issuer = h.issuer AND i.subject = h.subject
+          WHERE h.workspace_id = ? AND EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id = h.workspace_id
+            AND m.issuer = ? AND m.subject = ? AND m.active = 1 AND m.role IN ('owner', 'admin'))
+          ORDER BY h.created_at, h.id LIMIT 100`, workspaceId, actor.issuer, actor.subject)
+        : await db.all(`SELECT h.id, h.document_id, h.created_at, h.issuer, h.subject, i.display_name FROM document_editing_holds h
+          JOIN identities i ON i.issuer = h.issuer AND i.subject = h.subject
+          WHERE h.workspace_id = ? AND h.document_id = ? AND h.issuer = ? AND h.subject = ?
+            AND h.id = COALESCE(?, h.id)
+            AND EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id = h.workspace_id
+              AND m.issuer = h.issuer AND m.subject = h.subject AND m.active = 1)
+          ORDER BY h.created_at DESC, h.id DESC LIMIT 100`, workspaceId, documentId, actor.issuer, actor.subject, holdId ?? null);
+      return rows.map(row => ({ id: rowString(row, 'id'), documentId: rowString(row, 'document_id'),
+        actor: { issuer: rowString(row, 'issuer'), subject: rowString(row, 'subject') },
+        actorName: rowString(row, 'display_name'), createdAt: rowString(row, 'created_at') }));
+    },
+    async releaseEditingHold(workspaceId, id, actor, operator, documentId) {
+      await transaction(async () => {
+        const allowed = await actorHasMembership(db, workspaceId, actor,
+          operator ? ['owner', 'admin'] : ['owner', 'admin', 'editor', 'member']);
+        if (!allowed) throw new AuthorizationError();
+        const hold = await db.get(`SELECT document_id, issuer, subject FROM document_editing_holds
+          WHERE workspace_id = ? AND id = ?`, workspaceId, id);
+        if (!hold || (documentId !== undefined && hold.document_id !== documentId)
+          || (!operator && (hold.issuer !== actor.issuer || hold.subject !== actor.subject))) {
+          throw new AuthorizationError();
+        }
+        await db.run('DELETE FROM document_editing_holds WHERE workspace_id = ? AND id = ?', workspaceId, id);
+        await insertAudit(db, { workspaceId, actor, action: 'document.editing-hold.release',
+          entityId: rowString(hold, 'document_id'), createdAt: timestamp() });
+      });
+    },
     async setMembership(input: SetWorkspaceMembership) {
       const createdAt = timestamp();
       let updated: WorkspaceMembership | null = null;
@@ -1109,6 +1195,50 @@ export function createSqlEngine(db: SqlDatabase): SqlEngineStorage {
         WHERE d.workspace_id = ? AND d.id = ? AND r.revision = ? AND d.deleted_at IS NULL
       `, workspaceId, documentId, revision);
       return row ? documentRecord(row) : null;
+    },
+    async listDocumentComments(workspaceId, documentId, revision, actor, offset) {
+      if (!Number.isSafeInteger(revision) || revision < 1 || !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
+        throw new Error('Invalid comment query.');
+      }
+      const rows = await db.all(`
+        WITH accessible AS (${commentAccess})
+        SELECT c.*, i.display_name AS author_name FROM accessible a
+        LEFT JOIN (
+          SELECT * FROM document_comments WHERE document_id = ? AND revision = ?
+          ORDER BY created_at, id LIMIT 100 OFFSET ?
+        ) c ON c.document_id = a.document_id
+        LEFT JOIN identities i ON i.issuer = c.actor_issuer AND i.subject = c.actor_subject
+        ORDER BY c.created_at, c.id
+      `, ...commentAccessParameters(workspaceId, documentId, revision, actor), documentId, revision, offset);
+      if (!rows.length) return null;
+      return rows.filter(row => row.id !== null).map(commentRecord);
+    },
+    async addDocumentComment(input) {
+      if (!Number.isSafeInteger(input.revision) || input.revision < 1
+        || typeof input.text !== 'string' || !input.text.trim() || input.text.length > 4000
+        || !(input.itemReference === null || typeof input.itemReference === 'string'
+          && input.itemReference.length > 0 && input.itemReference.length <= 512)
+        || !Number.isFinite(Date.parse(input.createdAt))) throw new Error('Invalid comment.');
+      return transaction(async () => {
+        const accessible = await db.get(commentAccess,
+          ...commentAccessParameters(input.workspaceId, input.documentId, input.revision, input.actor));
+        if (!accessible) return null;
+        const source = rowString(accessible, 'workspace_id');
+        const comment: DocumentComment = {
+          id: randomUUID(), documentId: input.documentId, revision: input.revision,
+          authorName: (await getUser(input.actor))?.displayName ?? '',
+          text: input.text, itemReference: input.itemReference, createdAt: input.createdAt,
+        };
+        await db.run(`
+          INSERT INTO document_comments
+            (id, workspace_id, document_id, revision, actor_issuer, actor_subject, text, item_reference, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, comment.id, source, comment.documentId, comment.revision, input.actor.issuer, input.actor.subject,
+        comment.text, comment.itemReference, comment.createdAt);
+        await insertAudit(db, { workspaceId: source, actor: input.actor, action: 'document.comment',
+          entityId: comment.documentId, createdAt: input.createdAt });
+        return comment;
+      });
     },
     async grantDocumentAccess(input: GrantDocumentAccess) {
       const createdAt = timestamp();

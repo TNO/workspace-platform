@@ -10,7 +10,7 @@ test('malformed manifests never include private JSON excerpts in their errors', 
 
 test('operator manifests reject unknown identities before transactional staging', () => {
   const state: MigrationState = {
-    schemaVersion: 10,
+    schemaVersion: 12,
     tables: {
       identities: [],
       workspaces: [{
@@ -18,7 +18,7 @@ test('operator manifests reject unknown identities before transactional staging'
         owner_subject: 'missing', version: 1, content_json: '{}', created_at: '2030-01-01T00:00:00.000Z',
         updated_at: '2030-01-01T00:00:00.000Z', directory_listed: 0,
       }],
-      memberships: [], documents: [], document_revisions: [], document_grants: [], shares: [], audit_log: [], workspace_privacy: [],
+      memberships: [], documents: [], document_revisions: [], document_comments: [], document_editing_holds: [], document_grants: [], shares: [], audit_log: [], workspace_privacy: [],
     },
   };
   assert.throws(() => createManifest(state), /identity/i);
@@ -26,7 +26,7 @@ test('operator manifests reject unknown identities before transactional staging'
 
 test('operator dry-run rejects duplicate permissions, invalid scalar types and excessive JSON depth', () => {
   const state: MigrationState = {
-    schemaVersion: 10,
+    schemaVersion: 12,
     tables: {
       identities: [{
         issuer: 'https://identity.example.test/', subject: 'owner', created_at: '2030-01-01T00:00:00.000Z',
@@ -41,7 +41,7 @@ test('operator dry-run rejects duplicate permissions, invalid scalar types and e
         workspace_id: 'source', issuer: 'https://identity.example.test/', subject: 'owner',
         role: 'owner', active: 1, created_at: '2030-01-01T00:00:00.000Z',
       }],
-      documents: [], document_revisions: [], document_grants: [], shares: [], audit_log: [], workspace_privacy: [],
+      documents: [], document_revisions: [], document_comments: [], document_editing_holds: [], document_grants: [], shares: [], audit_log: [], workspace_privacy: [],
     },
   };
   const duplicate = structuredClone(state);

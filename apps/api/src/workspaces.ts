@@ -119,6 +119,10 @@ export function createWorkspaceApi({
     maxSize: 2_000_000,
     onError: (context) => context.json({ error: { code: 'payload_too_large' } }, 413),
   }));
+  app.use('/api/v1/workspaces/:workspaceId/documents/:documentId/comments', bodyLimit({
+    maxSize: 16_384,
+    onError: context => context.json({ error: { code: 'payload_too_large' } }, 413),
+  }));
 
   app.get('/api/v1/me', async (context) => {
     const actor = context.get('principal');
@@ -212,6 +216,15 @@ export function createWorkspaceApi({
   });
   app.get('/api/v1/admin/workspaces/:workspaceId/privacy/retention', async context =>
     context.json(await storage.planRetention(context.req.param('workspaceId'), context.get('principal'), now(), 25)));
+  app.get('/api/v1/admin/workspaces/:workspaceId/privacy/editing-holds', async context => {
+    if (!await canManagePrivacy(context)) return jsonResponseError(context, 'forbidden', 403);
+    return context.json(await storage.listEditingHolds(context.req.param('workspaceId'), context.get('principal')));
+  });
+  app.delete('/api/v1/admin/workspaces/:workspaceId/privacy/editing-holds/:holdId', async context => {
+    if (!await canManagePrivacy(context)) return jsonResponseError(context, 'forbidden', 403);
+    await storage.releaseEditingHold(context.req.param('workspaceId'), context.req.param('holdId'), context.get('principal'), true);
+    return context.body(null, 204);
+  });
   app.put('/api/v1/admin/workspaces/:workspaceId/members', async (context) => {
     const body: unknown = await context.req.json().catch(() => null);
     const member = identity(body);
@@ -435,6 +448,38 @@ export function createWorkspaceApi({
     return context.body(null, 204);
   });
 
+  app.on(['GET', 'POST'], '/api/v1/workspaces/:workspaceId/documents/:documentId/editing-holds', async context => {
+    const workspaceId = context.req.param('workspaceId');
+    const documentId = context.req.param('documentId');
+    const actor = context.get('principal');
+    if (!(await storage.getMembership(workspaceId, actor))?.active) return jsonResponseError(context, 'not_found', 404);
+    const limited = await rateLimit(context, workspaceId, 'document.editing-hold', 120);
+    if (limited) return limited;
+    if (context.req.method === 'GET') {
+      const id = context.req.query('id');
+      if (id !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(id)) {
+        return jsonResponseError(context, 'invalid_request', 400);
+      }
+      return context.json(await storage.listEditingHolds(workspaceId, actor, documentId, id));
+    }
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!isRecord(body) || typeof body.id !== 'string'
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(body.id)) {
+      return jsonResponseError(context, 'invalid_request', 400);
+    }
+    await storage.createEditingHold(workspaceId, documentId, actor, body.id, now());
+    return context.body(null, 204);
+  });
+  app.delete('/api/v1/workspaces/:workspaceId/documents/:documentId/editing-holds/:holdId', async context => {
+    const workspaceId = context.req.param('workspaceId');
+    if (!(await storage.getMembership(workspaceId, context.get('principal')))?.active) return jsonResponseError(context, 'not_found', 404);
+    const limited = await rateLimit(context, workspaceId, 'document.editing-hold', 120);
+    if (limited) return limited;
+    await storage.releaseEditingHold(workspaceId, context.req.param('holdId'),
+      context.get('principal'), false, context.req.param('documentId'));
+    return context.body(null, 204);
+  });
+
   app.on(['GET', 'POST'], '/api/v1/workspaces/:workspaceId/documents/:documentId/presence', async (context) => {
     const workspaceId = context.req.param('workspaceId');
     const documentId = context.req.param('documentId');
@@ -449,6 +494,34 @@ export function createWorkspaceApi({
       return context.body(null, 204);
     }
     return context.json((await storage.listPresence(workspaceId, documentId, actor, now())));
+  });
+
+  app.on(['GET', 'POST'], '/api/v1/workspaces/:workspaceId/documents/:documentId/comments', async context => {
+    const workspaceId = context.req.param('workspaceId');
+    const documentId = context.req.param('documentId');
+    const actor = context.get('principal');
+    const revision = Number(context.req.query('revision'));
+    const offset = Number(context.req.query('offset') ?? 0);
+    if (!isRevision(revision) || !Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
+      return jsonResponseError(context, 'invalid_request', 400);
+    }
+    if (!(await storage.getMembership(workspaceId, actor))?.active) return jsonResponseError(context, 'not_found', 404);
+    const limited = await rateLimit(context, workspaceId, 'document.comment', 60);
+    if (limited) return limited;
+    if (context.req.method === 'GET') {
+      const comments = await storage.listDocumentComments(workspaceId, documentId, revision, actor, offset);
+      return comments === null ? jsonResponseError(context, 'not_found', 404) : context.json(comments);
+    }
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!isRecord(body) || typeof body.text !== 'string' || !body.text.trim() || body.text.length > 4000
+      || !(body.itemReference === undefined || body.itemReference === null
+        || typeof body.itemReference === 'string' && body.itemReference.length > 0 && body.itemReference.length <= 512)) {
+      return jsonResponseError(context, 'invalid_request', 400);
+    }
+    const comment = await storage.addDocumentComment({
+      workspaceId, documentId, revision, actor, text: body.text, itemReference: body.itemReference ?? null, createdAt: now(),
+    });
+    return comment === null ? jsonResponseError(context, 'not_found', 404) : context.json(comment, 201);
   });
 
   app.get('/api/v1/workspaces/:workspaceId/documents/:documentId', async (context) => {

@@ -13,6 +13,7 @@ import {
 import { stateChecksum } from '../packages/migration/src/manifest.js';
 import { createD1Storage } from '../packages/storage-d1/src/index.js';
 import { createSqliteStorage } from '../packages/storage-sqlite/src/index.js';
+import { LATEST_SCHEMA_VERSION } from '../packages/storage-sql/src/migrations.js';
 
 const owner = { issuer: 'https://id.example.test/', subject: 'd1-owner' };
 const editor = { issuer: 'https://id.example.test/', subject: 'd1-editor' };
@@ -64,7 +65,7 @@ test('D1 wrappers inspect and reuse persisted schemas without implicit migration
     runtime = start();
     database = await runtime.getD1Database('DB');
     storage = createD1Storage(database);
-    assert.equal(await bounded(storage.schemaVersion()), 10);
+    assert.equal(await bounded(storage.schemaVersion()), LATEST_SCHEMA_VERSION);
     const guard = await bounded(database.prepare(
       "SELECT name FROM sqlite_master WHERE name = '__workspace_d1_batch_guard'",
     ).all() as Promise<{ results: unknown[] }>);
@@ -72,7 +73,7 @@ test('D1 wrappers inspect and reuse persisted schemas without implicit migration
     storage = createD1Storage(database);
     await bounded(storage.createWorkspace({ id: 'persisted-workspace', name: 'Persisted', owner }));
     assert.equal((await bounded(storage.getWorkspace('persisted-workspace')))?.name, 'Persisted');
-    assert.equal(await bounded(createD1Storage(database).schemaVersion()), 10);
+    assert.equal(await bounded(createD1Storage(database).schemaVersion()), LATEST_SCHEMA_VERSION);
   } finally {
     await runtime.dispose();
     await rm(persistence, { recursive: true, force: true });
@@ -90,7 +91,7 @@ test('D1 commits a document revision and its audit/change records atomically', a
     assert.equal(await storage.schemaVersion(), 1);
     await storage.createWorkspace({ id: 'workspace-d1', name: 'Research', owner });
     await storage.migrate();
-    assert.equal(await storage.schemaVersion(), 10);
+    assert.equal(await storage.schemaVersion(), LATEST_SCHEMA_VERSION);
     await storage.saveDocument({
       workspaceId: 'workspace-d1',
       documentId: 'document-d1',
@@ -204,6 +205,9 @@ test('D1 rechecks membership and document grants after revocation', async () => 
       expectedRevision: 1,
       content: { title: 'Edited' },
     });
+    const comment = { workspaceId: 'workspace-access', documentId: 'document-access',
+      revision: 2, actor: editor, text: 'Private review', itemReference: null, createdAt: '2030-01-01T00:00:00.000Z' };
+    assert.equal((await storage.addDocumentComment(comment))?.text, 'Private review');
     await storage.grantDocumentAccess({
       workspaceId: 'workspace-access',
       documentId: 'document-access',
@@ -212,6 +216,8 @@ test('D1 rechecks membership and document grants after revocation', async () => 
       permission: 'edit',
       granted: false,
     });
+    assert.equal(await storage.addDocumentComment(comment), null);
+    assert.equal(await storage.listDocumentComments('workspace-access', 'document-access', 2, editor, 0), null);
     await assert.rejects(storage.saveDocument({
       workspaceId: 'workspace-access',
       documentId: 'document-access',
@@ -245,6 +251,133 @@ test('D1 rechecks membership and document grants after revocation', async () => 
   }
 });
 
+test('D1 comment authorization is checked with reads and rechecked at write commit', async () => {
+  const runtime = createMiniflare({ DB: 'd1-comment-revocation-race' });
+  try {
+    const database = await runtime.getD1Database('DB');
+    const setup = createD1Storage(database);
+    await setup.migrate();
+    await setup.createWorkspace({ id: 'comment-race', name: 'Comments', owner });
+    await setup.setMembership({ workspaceId: 'comment-race', actor: owner, member: editor, role: 'editor' });
+    await setup.saveDocument({ workspaceId: 'comment-race', documentId: 'doc', actor: owner,
+      mutationId: 'create', expectedRevision: null, content: {} });
+    await setup.grantDocumentAccess({ workspaceId: 'comment-race', documentId: 'doc',
+      actor: owner, grantee: editor, permission: 'edit', granted: true });
+    const at = '2030-01-01T00:00:00.000Z';
+    await setup.addDocumentComment({ workspaceId: 'comment-race', documentId: 'doc', revision: 1,
+      actor: owner, text: 'Private', itemReference: null, createdAt: at });
+    const revoke = () => setup.setMembership({ workspaceId: 'comment-race', actor: owner, member: editor, role: null });
+    let injectRead = true;
+    let injectWrite = false;
+    const guarded = new Proxy(database, {
+      get(target, property) {
+        if (property === 'prepare') return (sql: string) => {
+          const wrap = (prepared: ReturnType<typeof database.prepare>): ReturnType<typeof database.prepare> => new Proxy(prepared, {
+            get(statement, method) {
+              if (method === 'bind') return (...parameters: unknown[]) => wrap(statement.bind(...parameters));
+              if (method === 'all') return async () => {
+                if (injectRead && sql.includes('FROM document_comments')) {
+                  injectRead = false;
+                  await revoke();
+                }
+                return statement.all();
+              };
+              const value: unknown = Reflect.get(statement, method, statement);
+              return typeof value === 'function' ? value.bind(statement) : value;
+            },
+          });
+          return wrap(target.prepare(sql));
+        };
+        if (property === 'batch') return async (statements: Parameters<typeof database.batch>[0]) => {
+          if (injectWrite) { injectWrite = false; await revoke(); }
+          return target.batch(statements);
+        };
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const concurrent = createD1Storage(guarded);
+    assert.equal(await concurrent.listDocumentComments('comment-race', 'doc', 1, editor, 0), null);
+    assert.equal(injectRead, false);
+    await setup.setMembership({ workspaceId: 'comment-race', actor: owner, member: editor, role: 'editor' });
+    injectWrite = true;
+    await assert.rejects(concurrent.addDocumentComment({ workspaceId: 'comment-race', documentId: 'doc',
+      revision: 1, actor: editor, text: 'Should not persist', itemReference: null, createdAt: at }), AuthorizationError);
+    assert.equal(injectWrite, false);
+    assert.deepEqual((await setup.listDocumentComments('comment-race', 'doc', 1, owner, 0))?.map(comment => comment.text), ['Private']);
+  } finally { await runtime.dispose(); }
+});
+
+test('D1 retention cannot delete a document when an editing hold commits during its batch', async () => {
+  const runtime = createMiniflare({ DB: 'd1-editing-retention-race' });
+  try {
+    const database = await runtime.getD1Database('DB');
+    const setup = createD1Storage(database);
+    await setup.migrate();
+    await setup.createWorkspace({ id: 'hold-race', name: 'Hold race', owner });
+    await setup.saveDocument({ workspaceId: 'hold-race', documentId: 'doc', actor: owner,
+      mutationId: 'create', expectedRevision: null, content: {}, updatedAt: '2020-01-01T00:00:00.000Z' });
+    await setup.setPrivacyPolicy({ workspaceId: 'hold-race', actor: owner, version: 0,
+      retentionDays: 1, purgeAfterDays: 1, legalHold: false, updatedAt: '2020-01-01T00:00:00.000Z' });
+    const id = '00000000-0000-4000-8000-000000000004';
+    let inject = true;
+    const guarded = new Proxy(database, {
+      get(target, property) {
+        if (property === 'batch') return async (statements: Parameters<typeof database.batch>[0]) => {
+          if (inject) {
+            inject = false;
+            await setup.createEditingHold('hold-race', 'doc', owner, id, '2024-01-01T00:00:00.000Z');
+          }
+          return target.batch(statements);
+        };
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const retention = createD1Storage(guarded);
+    const [outcome] = await Promise.allSettled([retention.runRetention('hold-race', owner, 1, '2024-01-01T00:00:00.000Z', 25)]);
+    if (outcome.status === 'fulfilled') assert.deepEqual(outcome.value.candidates, []);
+    else assert.ok(outcome.reason instanceof RevisionConflictError || outcome.reason instanceof AuthorizationError);
+    assert.equal(inject, false);
+    assert.equal((await setup.listEditingHolds('hold-race', owner, 'doc'))[0]?.id, id);
+    assert.ok(await setup.getReadableDocument('hold-race', 'doc', owner, 'draft'));
+  } finally { await runtime.dispose(); }
+});
+
+test('D1 cannot create an editing hold after concurrent retention deletes the document', async () => {
+  const runtime = createMiniflare({ DB: 'd1-retention-hold-race' });
+  try {
+    const database = await runtime.getD1Database('DB');
+    const setup = createD1Storage(database);
+    await setup.migrate();
+    await setup.createWorkspace({ id: 'retention-race', name: 'Retention race', owner });
+    await setup.saveDocument({ workspaceId: 'retention-race', documentId: 'doc', actor: owner,
+      mutationId: 'create', expectedRevision: null, content: {}, updatedAt: '2020-01-01T00:00:00.000Z' });
+    await setup.setPrivacyPolicy({ workspaceId: 'retention-race', actor: owner, version: 0,
+      retentionDays: 1, purgeAfterDays: 1, legalHold: false, updatedAt: '2020-01-01T00:00:00.000Z' });
+    let inject = true;
+    const guarded = new Proxy(database, {
+      get(target, property) {
+        if (property === 'batch') return async (statements: Parameters<typeof database.batch>[0]) => {
+          if (inject) {
+            inject = false;
+            await setup.runRetention('retention-race', owner, 1, '2024-01-01T00:00:00.000Z', 25);
+          }
+          return target.batch(statements);
+        };
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const concurrent = createD1Storage(guarded);
+    await assert.rejects(concurrent.createEditingHold('retention-race', 'doc', owner,
+      '00000000-0000-4000-8000-000000000006', '2024-01-01T00:00:00.000Z'), RevisionConflictError);
+    assert.equal(inject, false);
+    assert.equal(await setup.getReadableDocument('retention-race', 'doc', owner, 'draft'), null);
+    assert.deepEqual(await setup.listEditingHolds('retention-race', owner, 'doc'), []);
+  } finally { await runtime.dispose(); }
+});
+
 test('D1 privacy retention honors legal holds and purges only eligible documents', async () => {
   const miniflare = createMiniflare({ DB: 'workspace-platform-d1-privacy-test' });
 
@@ -271,6 +404,8 @@ test('D1 privacy retention honors legal holds and purges only eligible documents
       content: { title: 'Current' },
       updatedAt: '2024-01-06T00:00:00.000Z',
     });
+    await storage.addDocumentComment({ workspaceId: 'workspace-privacy-d1', documentId: 'expired-d1',
+      revision: 1, actor: owner, text: 'Recent comment', itemReference: null, createdAt: '2024-01-03T00:00:00.000Z' });
     await storage.setPrivacyPolicy({
       workspaceId: 'workspace-privacy-d1',
       actor: owner,
@@ -321,6 +456,9 @@ test('D1 privacy retention honors legal holds and purges only eligible documents
       { documentId: 'expired-d1', action: 'purge' },
     ]);
     assert.equal(await storage.getDocument('workspace-privacy-d1', 'expired-d1'), null);
+    const remaining = await database.prepare('SELECT COUNT(*) AS count FROM document_comments WHERE document_id = ?')
+      .bind('expired-d1').all<{ count: number }>();
+    assert.equal(remaining.results?.[0]?.count, 0);
     assert.ok(await storage.getDocument('workspace-privacy-d1', 'current-d1'));
     const expiredReceipts = await database.prepare(`SELECT COUNT(*) AS count FROM mutation_receipts
       WHERE workspace_id = ? AND json_extract(result_json, '$.id') = ?`)

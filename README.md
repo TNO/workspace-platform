@@ -84,6 +84,14 @@ The API exposes an injectable Hono router via `createWorkspaceApi({ storage, ver
 
 The managed routes cover workspace creation and metadata, membership/invitation management, document saves and deletion, publication, and snapshot/delta sync under `/api/v1/`. Document writes use per-document revisions and mutation IDs; access is rechecked atomically by the provider. Invitation secrets are returned only on creation, stored as hashes, and never written to audit entries. Authenticated API responses use `Cache-Control: no-store`. The standalone demo continues to use browser storage without these routes.
 
+Document comments are tied to the exact readable revision and may include an opaque consumer-owned item reference. Readers of a published shared document can also comment using their recipient workspace; revocation removes their access. `GET` and `POST /api/v1/workspaces/:workspaceId/documents/:documentId/comments?revision=N` list and add comments. Lists return up to 100 entries and accept an `offset`; posts accept `text` and optional `itemReference`. Comments are plain text and do not grant editing or sharing rights.
+
+The managed editor acquires a persistent, per-session editing protection before
+enabling edits. While any protection exists, retention cannot delete or purge
+the document. Editors release their own protections explicitly; authorized
+privacy operators can clear abandoned ones. It is not a write lock and does
+not save unsaved browser text. See [privacy and retention](docs/deployment/privacy.md).
+
 In-instance federation is opt-in. Workspace owners can list workspace metadata in the directory and offer published documents to another workspace; recipient administrators must accept before members can read them. Recipient administrators can request documents from listed workspaces, but source-owner approval and recipient acceptance are still required. Received documents are read-only references to the current published revision; withdrawal or revocation removes access. They are separate from the workspace snapshot and delta feed: clients must refetch `/api/v1/workspaces/:workspaceId/received` to observe source updates or withdrawals and discard stale copies. An owner may explicitly allow an independent fork, which survives revocation. No received document can be re-shared directly.
 
 ## Test the localhost happy path

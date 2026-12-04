@@ -1,6 +1,6 @@
 import m from 'mithril';
 import { Button, EmailInput, FlatButton, Select, SubmitButton, TextInput } from 'mithril-materialized';
-import type { AdministrationPage, AuditEntry, DirectoryEntry, InvitationRecord, ManagedWorkspace, RetentionPlan, ShareSummary, WorkspacePrivacyPolicy } from '@workspace-platform/storage-contract';
+import type { AdministrationPage, AuditEntry, DirectoryEntry, EditingHold, InvitationRecord, ManagedWorkspace, RetentionPlan, ShareSummary, WorkspacePrivacyPolicy } from '@workspace-platform/storage-contract';
 import { t } from './i18n';
 
 interface WorkspaceToolsAttrs {
@@ -62,6 +62,7 @@ export const WorkspaceTools: m.ClosureComponent<WorkspaceToolsAttrs> = () => {
   let purgeAfterDays = '';
   let legalHold = 'false';
   let plan: RetentionPlan | undefined;
+  let editingHolds: EditingHold[] | undefined;
   let confirmation = '';
   let audit: AdministrationPage<AuditEntry> = { items: [], total: 0 };
   let auditOffset = 0;
@@ -84,6 +85,7 @@ export const WorkspaceTools: m.ClosureComponent<WorkspaceToolsAttrs> = () => {
     purgeAfterDays = privacy!.policy.purgeAfterDays?.toString() ?? '';
     legalHold = String(privacy!.policy.legalHold);
     plan = undefined; confirmation = '';
+    editingHolds = undefined;
   };
   const loadAudit = async (attrs: WorkspaceToolsAttrs) => {
     audit = await attrs.api(`${path(attrs)}/audit?limit=${pageSize}&offset=${auditOffset}`);
@@ -238,6 +240,31 @@ export const WorkspaceTools: m.ClosureComponent<WorkspaceToolsAttrs> = () => {
             m('h4', t('Privacy and retention')),
             m('p', t('Retention is disabled until an operator configures both durations. A legal hold blocks deletion and purge. Policy changes never run retention automatically.')),
             !canManagePrivacy(attrs) ? m('p', t('Changing privacy policy or running retention also requires separately configured privacy-operator authorization.')) : null,
+            canManagePrivacy(attrs) ? m('section', [
+              m('h5', t('Editing protection')),
+              m('p', t('Editing sessions prevent retention until released. Clear an abandoned protection only after checking with its editor.')),
+              m(Button, { label: t('Load editing protections'), disabled: attrs.busy,
+                onclick: () => void attrs.run(async () => {
+                  editingHolds = await attrs.api(`${path(attrs)}/privacy/editing-holds`);
+                }) }),
+              editingHolds ? editingHolds.length ? m('ul', editingHolds.map(hold => m('li', { key: hold.id }, [
+                m('code', hold.documentId), ' / ', hold.actorName || t('Workspace member'), ' / ',
+                m('time', { datetime: hold.createdAt }, new Date(hold.createdAt).toLocaleString(document.documentElement.lang)),
+                m('details', [m('summary', t('Editor identity')), m('p', hold.actor.subject), m('p', hold.actor.issuer),
+                  m('p', [t('Protection ID'), ': ', m('code', hold.id)])]),
+                m(FlatButton, { label: t('Clear editing protection'), disabled: attrs.busy,
+                  onclick: () => {
+                    if (!window.confirm(t('Clear this editing protection? Retention may then delete the document even if the editor has unsaved work.'))) return;
+                    void attrs.run(async () => {
+                      await attrs.api(`${path(attrs)}/privacy/editing-holds/${encodeURIComponent(hold.id)}`, 'DELETE');
+                      editingHolds = await attrs.api(`${path(attrs)}/privacy/editing-holds`);
+                      await loadAudit(attrs);
+                      attrs.notify(t('Editing protection cleared.'));
+                    });
+                  } }),
+              ]))) : m('p', t('No editing protections.')) : null,
+              editingHolds?.length === 100 ? m('p', t('Showing the first 100 protections. Reload after clearing any abandoned protections.')) : null,
+            ]) : null,
             m('form', { onsubmit: (event: Event) => {
               event.preventDefault();
               void attrs.run(async () => {

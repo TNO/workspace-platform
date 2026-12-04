@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { Miniflare } from 'miniflare';
 import { createSqliteStorage } from '../packages/storage-sqlite/src/index.js';
 import { createD1Storage } from '../packages/storage-d1/src/index.js';
-import { stateChecksum } from '../packages/migration/src/manifest.js';
+import { stateChecksum, validateMigrationState } from '../packages/migration/src/manifest.js';
 import { RevisionConflictError } from '../packages/storage-contract/src/index.js';
 
 test('restoring a post-deletion export retains tombstones and policy before bounded physical purge', async () => {
@@ -20,10 +20,15 @@ test('restoring a post-deletion export retains tombstones and policy before boun
     await source.createWorkspace({ id: 'restore', name: 'Restore fixture', owner, createdAt });
     await source.saveDocument({ workspaceId: 'restore', documentId: 'deleted', actor: owner,
       mutationId: 'create', expectedRevision: null, content: { private: 'retained-until-purge' }, updatedAt: createdAt });
+    await source.addDocumentComment({ workspaceId: 'restore', documentId: 'deleted', revision: 1,
+      actor: owner, text: 'comment-retained-until-purge', itemReference: null, createdAt });
     await source.setPrivacyPolicy({ workspaceId: 'restore', actor: owner, version: 0,
       retentionDays: 1, purgeAfterDays: 1, legalHold: false, updatedAt: createdAt });
     await source.runRetention('restore', owner, 1, deletedAt, 25);
     const backup = await source.exportMigration(['restore'], operator);
+    const invalid = structuredClone(backup);
+    invalid.tables.document_comments[0].text = ' ';
+    assert.throws(() => validateMigrationState(invalid), /invalid document comment/i);
     await restored.stageMigration({ id: 'restore-job', state: backup, checksum: stateChecksum(backup), operator, recordedAt: deletedAt });
     await restored.commitMigration('restore-job', operator, deletedAt);
     assert.equal(await restored.getReadableDocument('restore', 'deleted', owner, 'draft'), null);
@@ -32,6 +37,7 @@ test('restoring a post-deletion export retains tombstones and policy before boun
     const afterPurge = await restored.exportMigration(['restore'], operator);
     assert.equal(afterPurge.tables.documents.length, 0);
     assert.equal(afterPurge.tables.document_revisions.length, 0);
+    assert.equal(afterPurge.tables.document_comments.length, 0);
     assert.ok(!JSON.stringify(afterPurge).includes('retained-until-purge'));
     await assert.rejects(restored.rollbackMigration('restore-job', operator, purgedAt), RevisionConflictError);
   } finally { await Promise.all([source.close(), restored.close()]); }
@@ -71,6 +77,10 @@ test('SQLite and local D1 migration round trips preserve published/draft access,
     await source.offerShare({ id: 'share', sourceWorkspaceId: 'alpha', targetWorkspaceId: 'beta',
       documentId: 'document', actor: owner, allowFork: true });
     await source.acceptShare('beta', 'share', owner);
+    await source.addDocumentComment({ workspaceId: 'beta', documentId: 'document', revision: 1,
+      actor: recipient, text: 'Shared feedback', itemReference: 'item-1', createdAt: at });
+    const holdId = '00000000-0000-4000-8000-000000000001';
+    await source.createEditingHold('alpha', 'document', editor, holdId, at);
     await source.createInvitation({ id: 'invitation', workspaceId: 'alpha', actor: owner, email: 'invitee@example.test',
       role: 'member', token: 'never-export-this-invitation-secret-token' });
     const state = await source.exportMigration(['alpha', 'beta'], operator);
@@ -97,6 +107,8 @@ test('SQLite and local D1 migration round trips preserve published/draft access,
     assert.equal((await target.listWorkspaceDocuments('alpha', editor))[0].permission, 'edit');
     assert.deepEqual((await target.listReceivedDocuments('beta', recipient))[0].content,
       { title: 'Published collection', items: [{ type: 'opaque' }] });
+    assert.equal((await target.listDocumentComments('beta', 'document', 1, recipient, 0))?.[0].text, 'Shared feedback');
+    assert.equal((await target.listEditingHolds('alpha', editor, 'document'))[0]?.id, holdId);
     const reverse = await target.exportMigration(['alpha', 'beta'], operator);
     await restored.stageMigration({ ...input, id: 'reverse', state: reverse, checksum: stateChecksum(reverse) });
     await restored.commitMigration('reverse', operator, at);
@@ -104,6 +116,7 @@ test('SQLite and local D1 migration round trips preserve published/draft access,
     assert.deepEqual((await restored.getReadableDocument('alpha', 'document', editor, 'draft'))?.content,
       { title: 'Private draft', items: [{ type: 'different-domain' }] });
     assert.deepEqual(await restored.listReceivedDocuments('beta', recipient), await target.listReceivedDocuments('beta', recipient));
+    assert.equal((await restored.listEditingHolds('alpha', editor, 'document'))[0]?.id, holdId);
     const rolledBack = await target.rollbackMigration(input.id, operator, at);
     assert.equal(rolledBack.status, 'rolled-back');
     assert.deepEqual(await target.rollbackMigration(input.id, operator, at), rolledBack);
@@ -113,6 +126,55 @@ test('SQLite and local D1 migration round trips preserve published/draft access,
     await assert.rejects(restored.rollbackMigration('reverse', operator, at), RevisionConflictError);
   } finally {
     await Promise.all([source.close(), target.close(), restored.close()]);
+    await runtime.dispose();
+  }
+});
+
+test('version-ten and version-eleven backups with documents remain restorable', async () => {
+  const source = createSqliteStorage(new DatabaseSync(':memory:'));
+  const target = createSqliteStorage(new DatabaseSync(':memory:'));
+  const target11 = createSqliteStorage(new DatabaseSync(':memory:'));
+  const runtime = new Miniflare({
+    modules: true, script: 'export default { fetch() { return new Response("ok"); } };',
+    compatibilityDate: '2025-01-01', d1Databases: { DB: 'legacy-comments', DB11: 'legacy-comments-11' },
+  });
+  const d1 = createD1Storage(await runtime.getD1Database('DB'));
+  const d1v11 = createD1Storage(await runtime.getD1Database('DB11'));
+  const owner = { issuer: 'https://identity.example.test/', subject: 'legacy-owner' };
+  const at = '2030-01-01T00:00:00.000Z';
+  try {
+    await Promise.all([source.migrate(), target.migrate(), target11.migrate(), d1.migrate(), d1v11.migrate()]);
+    await source.createWorkspace({ id: 'legacy', name: 'Legacy', owner });
+    await source.saveDocument({ workspaceId: 'legacy', documentId: 'doc', actor: owner,
+      mutationId: 'legacy-create', expectedRevision: null, content: { title: 'Preserved' }, updatedAt: at });
+    await source.addDocumentComment({ workspaceId: 'legacy', documentId: 'doc', revision: 1,
+      actor: owner, text: 'Preserved comment', itemReference: null, createdAt: at });
+    const state = await source.exportMigration(['legacy'], 'operator');
+    const { document_comments: _comments, document_editing_holds: _holds, ...tables } = state.tables;
+    assert.equal(_comments.length, 1);
+    assert.deepEqual(_holds, []);
+    const legacy = { schemaVersion: 10, tables };
+    validateMigrationState(legacy);
+    await target.stageMigration({ id: 'legacy', state: legacy, checksum: stateChecksum(legacy), operator: 'operator', recordedAt: at });
+    await target.commitMigration('legacy', 'operator', at);
+    assert.equal((await target.getWorkspace('legacy'))?.name, 'Legacy');
+    await d1.stageMigration({ id: 'legacy', state: legacy, checksum: stateChecksum(legacy), operator: 'operator', recordedAt: at });
+    await d1.commitMigration('legacy', 'operator', at);
+    assert.equal((await d1.getWorkspace('legacy'))?.name, 'Legacy');
+    for (const storage of [target, d1]) {
+      assert.deepEqual((await storage.getReadableDocument('legacy', 'doc', owner, 'draft'))?.content, { title: 'Preserved' });
+      assert.deepEqual(await storage.listDocumentComments('legacy', 'doc', 1, owner, 0), []);
+    }
+    const legacy11 = { schemaVersion: 11, tables: { ...tables, document_comments: _comments } };
+    validateMigrationState(legacy11);
+    for (const storage of [target11, d1v11]) {
+      await storage.stageMigration({ id: 'legacy11', state: legacy11, checksum: stateChecksum(legacy11), operator: 'operator', recordedAt: at });
+      await storage.commitMigration('legacy11', 'operator', at);
+      assert.equal((await storage.listDocumentComments('legacy', 'doc', 1, owner, 0))?.[0].text, 'Preserved comment');
+      assert.deepEqual(await storage.listEditingHolds('legacy', owner, 'doc'), []);
+    }
+  } finally {
+    await Promise.all([source.close(), target.close(), target11.close(), d1.close(), d1v11.close()]);
     await runtime.dispose();
   }
 });

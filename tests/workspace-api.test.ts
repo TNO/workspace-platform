@@ -22,6 +22,116 @@ const identities = new Map([
   ['unverified-token', { issuer: invited.issuer, subject: 'unverified' }],
 ]);
 
+test('comments require access to the exact document revision', async () => {
+  const storage = createSqliteStorage(new DatabaseSync(':memory:'));
+  await storage.migrate();
+  await storage.createWorkspace({ id: 'review', name: 'Review', owner });
+  await storage.setMembership({ workspaceId: 'review', actor: owner, member, role: 'member' });
+  await storage.saveDocument({
+    workspaceId: 'review', documentId: 'doc', actor: owner, mutationId: 'create',
+    expectedRevision: null, content: { title: 'Published' },
+  });
+  await storage.publishDocument({ workspaceId: 'review', documentId: 'doc', actor: owner, revision: 1 });
+  await storage.saveDocument({
+    workspaceId: 'review', documentId: 'doc', actor: owner, mutationId: 'draft',
+    expectedRevision: 1, content: { title: 'Private draft' },
+  });
+  const api = createWorkspaceApi({
+    storage,
+    cursorSecret: 'test-secret-with-more-than-thirty-two-bytes',
+    verifier: { async verify(token) {
+      const principal = identities.get(token);
+      if (!principal) throw new Error('test token rejected');
+      return principal;
+    } },
+  });
+  const path = '/api/v1/workspaces/review/documents/doc/comments';
+  const request = (token: string, method: 'GET' | 'POST', revision: number, body?: object) =>
+    api.request(`${path}?revision=${revision}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+
+  const published = await request('member-token', 'POST', 1, { text: 'Looks good', itemReference: 'item-123' });
+  assert.equal(published.status, 201);
+  const draft = await request('owner-token', 'POST', 2, { text: 'Private draft note' });
+  assert.equal(draft.status, 201);
+  assert.equal((await request('member-token', 'GET', 2)).status, 404);
+  assert.equal((await request('member-token', 'POST', 2, { text: 'Not allowed' })).status, 404);
+  const list = await request('member-token', 'GET', 1);
+  assert.equal(list.status, 200);
+  const comments = await list.json() as Array<{ text: string; itemReference: string | null }>;
+  assert.deepEqual(comments.map(({ text, itemReference }) => ({ text, itemReference })),
+    [{ text: 'Looks good', itemReference: 'item-123' }]);
+  await storage.setMembership({ workspaceId: 'review', actor: owner, member, role: null });
+  assert.equal((await request('member-token', 'GET', 1)).status, 404);
+  await storage.close();
+});
+
+test('federated recipients can comment only while the published revision is shared', async () => {
+  const storage = createSqliteStorage(new DatabaseSync(':memory:'));
+  await storage.migrate();
+  await storage.createWorkspace({ id: 'source', name: 'Source', owner });
+  await storage.createWorkspace({ id: 'target', name: 'Target', owner });
+  await storage.setMembership({ workspaceId: 'target', actor: owner, member, role: 'member' });
+  await storage.saveDocument({
+    workspaceId: 'source', documentId: 'shared', actor: owner, mutationId: 'create',
+    expectedRevision: null, content: { title: 'Published' },
+  });
+  await storage.publishDocument({ workspaceId: 'source', documentId: 'shared', actor: owner, revision: 1 });
+  await storage.offerShare({ id: 'share', sourceWorkspaceId: 'source', targetWorkspaceId: 'target',
+    documentId: 'shared', actor: owner, allowFork: false });
+  await storage.acceptShare('target', 'share', owner);
+  const api = createWorkspaceApi({
+    storage,
+    cursorSecret: 'test-secret-with-more-than-thirty-two-bytes',
+    verifier: { async verify(token) {
+      const principal = identities.get(token);
+      if (!principal) throw new Error('test token rejected');
+      return principal;
+    } },
+  });
+  const request = (workspace: string, token: string, method: 'GET' | 'POST') =>
+    api.request(`/api/v1/workspaces/${workspace}/documents/shared/comments?revision=1`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      ...(method === 'POST' ? { body: JSON.stringify({ text: 'Recipient feedback' }) } : {}),
+    });
+
+  assert.equal((await request('target', 'member-token', 'POST')).status, 201);
+  const comments = await (await request('source', 'owner-token', 'GET')).json() as Array<{ text: string }>;
+  assert.equal(comments[0].text, 'Recipient feedback');
+  assert.ok(!JSON.stringify(comments).includes(member.subject));
+  assert.ok(!JSON.stringify(comments).includes(member.issuer));
+  await storage.revokeShare('source', 'share', owner);
+  assert.equal((await request('target', 'member-token', 'GET')).status, 404);
+  assert.equal((await request('target', 'member-token', 'POST')).status, 404);
+  await storage.close();
+});
+
+test('comments do not expose a published revision to an administrator without a read grant', async () => {
+  const storage = createSqliteStorage(new DatabaseSync(':memory:'));
+  await storage.migrate();
+  await storage.createWorkspace({ id: 'admin-review', name: 'Review', owner });
+  await storage.setMembership({ workspaceId: 'admin-review', actor: owner, member: admin, role: 'admin' });
+  await storage.saveDocument({ workspaceId: 'admin-review', documentId: 'doc', actor: admin,
+    mutationId: 'create', expectedRevision: null, content: {} });
+  await storage.publishDocument({ workspaceId: 'admin-review', documentId: 'doc', actor: owner, revision: 1 });
+  await storage.saveDocument({ workspaceId: 'admin-review', documentId: 'doc', actor: admin,
+    mutationId: 'next', expectedRevision: 1, content: { private: true } });
+  const api = createWorkspaceApi({
+    storage,
+    cursorSecret: 'test-secret-with-more-than-thirty-two-bytes',
+    verifier: { async verify() { return admin; } },
+  });
+  const response = await api.request('/api/v1/workspaces/admin-review/documents/doc/comments?revision=1', {
+    headers: { authorization: 'Bearer admin-token' },
+  });
+  assert.equal(response.status, 404);
+  await storage.close();
+});
+
 test('exposes authenticated workspace operations with authorization and safe conflicts', async () => {
   const storage = createSqliteStorage(new DatabaseSync(':memory:'));
   await storage.migrate();

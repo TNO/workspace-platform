@@ -79,7 +79,7 @@ export async function planMigration(
     if ('source_workspace_id' in row) row.source_workspace_id = workspaces.get(String(row.source_workspace_id))!;
     if ('target_workspace_id' in row) row.target_workspace_id = workspaces.get(String(row.target_workspace_id))!;
   }
-  for (const row of [...state.tables.memberships, ...state.tables.document_grants]) mappedIdentity(row);
+  for (const row of [...state.tables.memberships, ...state.tables.document_grants, ...(state.tables.document_editing_holds ?? [])]) mappedIdentity(row);
   for (const row of state.tables.documents) {
     const source = { issuer: String(row.created_by_issuer), subject: String(row.created_by_subject) };
     const target = identities.get(key(source))!;

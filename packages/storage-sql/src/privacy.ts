@@ -33,6 +33,7 @@ export function createPrivacyOperations(db: OperationsSql, transaction: Transact
     const expiry = new Date(Date.parse(evaluatedAt) - current.retentionDays! * 86_400_000).toISOString();
     const purge = new Date(Date.parse(evaluatedAt) - current.purgeAfterDays! * 86_400_000).toISOString();
     const rows = await db.prepare(`SELECT id, revision, deleted_at FROM documents WHERE workspace_id = ?
+      AND NOT EXISTS (SELECT 1 FROM document_editing_holds h WHERE h.workspace_id = documents.workspace_id AND h.document_id = documents.id)
       AND ((deleted_at IS NULL AND updated_at <= ?) OR (deleted_at IS NOT NULL AND deleted_at <= ?))
       ORDER BY id LIMIT ?`).all(workspaceId, expiry, purge, limit + 1);
     result.hasMore = rows.length > limit;
@@ -123,6 +124,7 @@ export function createPrivacyOperations(db: OperationsSql, transaction: Transact
           } else {
             await db.prepare('DELETE FROM shares WHERE source_workspace_id = ? AND document_id = ?').run(workspaceId, candidate.documentId);
             await db.prepare('DELETE FROM document_presence WHERE workspace_id = ? AND document_id = ?').run(workspaceId, candidate.documentId);
+            await db.prepare('DELETE FROM document_comments WHERE workspace_id = ? AND document_id = ?').run(workspaceId, candidate.documentId);
             await db.prepare('DELETE FROM document_grants WHERE workspace_id = ? AND document_id = ?').run(workspaceId, candidate.documentId);
             await db.prepare('DELETE FROM change_log WHERE workspace_id = ? AND document_id = ?').run(workspaceId, candidate.documentId);
             await db.prepare('UPDATE documents SET published_revision = NULL WHERE workspace_id = ? AND id = ?').run(workspaceId, candidate.documentId);

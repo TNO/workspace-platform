@@ -28,6 +28,7 @@ test('workspace managers create and revoke invitations without retaining the one
 
 test('configured privacy operators preview and explicitly confirm a bounded retention batch', async ({ workspace }, testInfo) => {
   const page = await workspace.openEditor('owner');
+  await page.getByRole('button', { name: 'Finish editing and release protection' }).click();
   await page.locator('nav.actions').getByRole('link', { name: 'Administration', exact: true }).click();
   await page.getByRole('button', { name: 'Manage members', exact: true }).click();
   await page.getByRole('tab', { name: 'Privacy and retention', exact: true }).click();

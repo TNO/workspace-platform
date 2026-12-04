@@ -1,7 +1,7 @@
 import m from 'mithril';
 import { Avatar, Button, FlatButton, SubmitButton, TextInput, TextArea, PasswordInput, Select, FileUpload, ThemeManager, ThemeSwitcher } from 'mithril-materialized';
 import { createOidcClient, type OidcClient } from '@workspace-platform/oidc-client';
-import type { DocumentRecord, ManagedWorkspace, WorkspaceDocument, UserRecord, PersonalDataExport } from '@workspace-platform/storage-contract';
+import type { DocumentComment, DocumentRecord, EditingHold, ManagedWorkspace, WorkspaceDocument, UserRecord, PersonalDataExport } from '@workspace-platform/storage-contract';
 import { Administration, formatDate } from './administration';
 import { configureI18n, t } from './i18n';
 import 'mithril-materialized/index.css';
@@ -58,6 +58,13 @@ let memberRole = 'editor';
 let grantSubject = '';
 let grantPermission = 'edit';
 let presenceCount = 0;
+let comments: DocumentComment[] = [];
+let commentsLoaded = false;
+let commentOffset = 0;
+let commentText = '';
+let commentReference = '';
+let editingHoldId: string | undefined;
+let editingHolds: EditingHold[] = [];
 let consumer = window.location.pathname.startsWith('/app');
 let administration = window.location.pathname.startsWith('/admin');
 let accountView = window.location.pathname.startsWith('/account');
@@ -107,8 +114,12 @@ function unsaved(): boolean {
 
 function markStale(): void {
   stale = true;
+  editingHolds = [];
   documents = [];
+  comments = [];
+  commentsLoaded = false;
   if (!unsaved()) {
+    editingHoldId = undefined;
     selected = undefined;
     latest = undefined;
     text = savedText = '';
@@ -116,7 +127,8 @@ function markStale(): void {
 }
 
 function mayLeave(): boolean {
-  return !unsaved() || window.confirm(t('Discard your unsaved document edits?'));
+  return (!unsaved() && !commentText.trim())
+    || window.confirm(t('Discard your unsaved document edits and comment?'));
 }
 
 async function loadWorkspace(next: ManagedWorkspace, preserveEdits = false): Promise<void> {
@@ -143,11 +155,18 @@ async function loadWorkspace(next: ManagedWorkspace, preserveEdits = false): Pro
     latest = undefined;
     text = savedText = '';
     presenceCount = 0;
+    editingHoldId = undefined;
+    editingHolds = [];
+    commentText = commentReference = '';
   }
+  comments = [];
+  commentsLoaded = false;
+  commentOffset = 0;
   workspace = next;
   documents = [...combined.values()];
   cursor = snapshot.cursor;
   stale = false;
+  if (preserveEdits && selected?.editable && editingHoldId) await loadEditingHolds();
 }
 
 async function refreshRoles(): Promise<Session> {
@@ -198,16 +217,114 @@ async function importFile(file?: File): Promise<void> {
   });
 }
 
-function chooseDocument(document: VisibleDocument): void {
+async function chooseDocument(document: VisibleDocument): Promise<void> {
   if (!mayLeave()) return;
   selected = document;
+  editingHoldId = undefined;
+  editingHolds = [];
   latest = undefined;
   text = savedText = JSON.stringify(document.content, null, 2);
   presenceCount = 0;
+  comments = [];
+  commentsLoaded = false;
+  commentOffset = 0;
+  commentText = commentReference = '';
+  if (document.editable) await startEditing();
+  await loadComments();
+}
+
+function editingHoldPath(target: ManagedWorkspace, document: VisibleDocument): string {
+  return `/workspaces/${encodeURIComponent(target.id)}/documents/${encodeURIComponent(document.id)}/editing-holds`;
+}
+
+async function loadEditingHolds(): Promise<void> {
+  if (!workspace || !selected || !selected.draft) return;
+  const target = workspace;
+  const document = selected;
+  const path = editingHoldPath(target, document);
+  const holds = await api<EditingHold[]>(path);
+  if (editingHoldId && !holds.some(hold => hold.id === editingHoldId) && holds.length === 100) {
+    holds.push(...await api<EditingHold[]>(`${path}?id=${encodeURIComponent(editingHoldId)}`));
+  }
+  if (workspace !== target || selected !== document) return;
+  editingHolds = holds;
+  if (editingHoldId && !holds.some(hold => hold.id === editingHoldId)) {
+    editingHoldId = undefined;
+    error = t('Your editing protection was removed. Your unsaved edits remain here; copy them or start editing again.');
+  }
+}
+
+async function startEditing(): Promise<void> {
+  if (!workspace || !selected?.editable || stale || editingHoldId) return;
+  const target = workspace;
+  const document = selected;
+  const id = crypto.randomUUID();
+  await api(editingHoldPath(target, document), 'POST', { id });
+  if (workspace !== target || selected !== document || stale) return;
+  editingHoldId = id;
+  await loadEditingHolds();
+}
+
+async function releaseEditingHold(id: string): Promise<void> {
+  if (!workspace || !selected) return;
+  if (id === editingHoldId && unsaved()
+    && !window.confirm(t('Your edits are not saved. Releasing protection can allow retention to delete the document. Continue?'))) return;
+  const target = workspace;
+  const document = selected;
+  await api(`${editingHoldPath(target, document)}/${encodeURIComponent(id)}`, 'DELETE');
+  if (workspace !== target || selected !== document) return;
+  if (editingHoldId === id) editingHoldId = undefined;
+  await loadEditingHolds();
+}
+
+async function loadComments(offset = commentOffset): Promise<void> {
+  if (!workspace || !selected || stale) return;
+  const target = workspace;
+  const document = selected;
+  let result: DocumentComment[];
+  try {
+    result = await api<DocumentComment[]>(
+      `/workspaces/${encodeURIComponent(target.id)}/documents/${encodeURIComponent(document.id)}/comments?revision=${document.revision}&offset=${offset}`);
+  } catch (cause) {
+    if (workspace === target && selected === document && cause instanceof ApiError && (cause.status === 403 || cause.status === 404)) {
+      markStale();
+      throw new Error(t('Document access or revision changed. Refresh the workspace before continuing.'), { cause });
+    }
+    throw cause;
+  }
+  if (workspace !== target || selected !== document || stale) return;
+  comments = result;
+  commentOffset = offset;
+  commentsLoaded = true;
+}
+
+async function addComment(): Promise<void> {
+  if (!workspace || !selected || stale) return;
+  const target = workspace;
+  const document = selected;
+  try {
+    await api(`/workspaces/${encodeURIComponent(target.id)}/documents/${encodeURIComponent(document.id)}/comments?revision=${document.revision}`,
+      'POST', { text: commentText, itemReference: commentReference || null });
+  } catch (cause) {
+    if (workspace === target && selected === document && cause instanceof ApiError && (cause.status === 403 || cause.status === 404)) {
+      markStale();
+      throw new Error(t('Document access or revision changed. Refresh the workspace before continuing.'), { cause });
+    }
+    throw cause;
+  }
+  if (workspace !== target || selected !== document || stale) return;
+  commentText = commentReference = '';
+  commentOffset = 0;
+  message = t('Comment added.');
+  try { await loadComments(); }
+  catch (cause) { throw new Error(t('Comment saved, but the list could not be refreshed.'), { cause }); }
 }
 
 async function saveDocument(): Promise<void> {
-  if (!selected || !workspace) return;
+  if (!selected || !workspace || !editingHoldId) return;
+  await loadEditingHolds();
+  if (!editingHoldId) throw new Error(t('Editing protection was removed. Your unsaved edits remain here; start editing again.'));
+  if (commentText.trim() && !window.confirm(t('Discard your unsent comment before saving a new revision?'))) return;
   const document = selected;
   const submittedText = text;
   try {
@@ -215,6 +332,10 @@ async function saveDocument(): Promise<void> {
       expectedRevision: document.revision, mutationId: crypto.randomUUID(), content: JSON.parse(submittedText),
     });
     selected = { ...saved, draft: true, received: false, editable: true };
+    comments = [];
+    commentsLoaded = false;
+    commentOffset = 0;
+    commentText = commentReference = '';
     documents = documents.map((item) => item.id === saved.id ? selected! : item);
     savedText = submittedText;
     message = t('Draft saved.');
@@ -266,6 +387,7 @@ async function updatePresence(): Promise<void> {
       `/workspaces/${target.id}/documents/${document.id}/presence`);
     if (selected !== document || workspace !== target) return;
     presenceCount = active.filter((actor) => actor.issuer !== session?.issuer || actor.subject !== session?.subject).length;
+    if (editingHoldId) await loadEditingHolds();
   } catch (cause) {
     error = cause instanceof Error ? cause.message : t('Could not update presence.');
   }
@@ -323,6 +445,7 @@ function endSession(): void {
   if (!mayLeave()) return;
   client?.clear(); session = undefined; workspace = undefined;
   selected = undefined; documents = []; text = savedText = '';
+  comments = []; commentsLoaded = false; commentText = commentReference = ''; commentOffset = 0;
   profileError = '';
   invitationId = invitationToken = '';
 }
@@ -490,7 +613,7 @@ const App: m.Component = {
           })) : null,
           m('p', t('An array imports one draft per entry (up to 100). Other JSON is preserved as one document, including shared resources. The importer becomes the custodian; managers grant editors explicitly.')),
           documents.length ? m('ul.document-list', documents.map((document) => m('li', { key: document.id }, [
-            m(Button, { label: title(document), disabled: busy, onclick: () => chooseDocument(document) }),
+            m(Button, { label: title(document), disabled: busy, onclick: () => void run(() => chooseDocument(document)) }),
             m('span', t(' v{value0} / {value1}', { value0: document.revision, value1: document.received ? 'Received (read-only)' : document.draft
               ? document.editable ? 'Draft' : 'Draft (read-only)' : 'Published (read-only)' })),
           ]))) : m('p', t('No accessible documents. Import JSON or ask a manager for a document grant.')),
@@ -498,27 +621,76 @@ const App: m.Component = {
             m('h3', title(selected)),
             m('.row.field-row', m(TextArea, {
               id: 'document-json', label: t('Document JSON / revision {value0}', { value0: selected.revision }),
-              value: text, readOnly: !selected.editable, rows: 12, spellcheck: false,
+              value: text, readOnly: !selected.editable || !editingHoldId, rows: 12, spellcheck: false,
               oninput: (value) => { text = value; },
             })),
             selected.draft ? m('p', t('{value0} other active editor(s). Presence is advisory, expires after a minute, and never locks a document.', { value0: presenceCount })) : null,
+            selected.editable ? m('section', { 'aria-label': t('Editing protection') }, [
+              m('p', editingHoldId
+                ? t('This editing session protects the server document from retention until you release it. Unsaved edits are not stored by this protection.')
+                : t('Editing protection is not active. Start editing to protect the document from retention.')),
+              !editingHoldId ? m(Button, { label: t('Start editing'), disabled: busy || stale,
+                onclick: () => void run(startEditing) }) : null,
+              editingHolds.length ? m('ul', editingHolds.map(hold => m('li', { key: hold.id }, [
+                m('time', { datetime: hold.createdAt }, new Date(hold.createdAt).toLocaleString(document.documentElement.lang)),
+                hold.id === editingHoldId ? ` — ${t('This session')}` : ` — ${t('Another or interrupted session')}`,
+                m('details', [m('summary', t('Protection ID')), m('code', hold.id)]),
+                m(FlatButton, { label: hold.id === editingHoldId ? t('Finish editing and release protection') : t('Release this protection'),
+                  disabled: busy || stale, onclick: () => {
+                    if (hold.id !== editingHoldId && !window.confirm(t('Only release this protection if the other editing session has finished. Continue?'))) return;
+                    void run(() => releaseEditingHold(hold.id));
+                  } }),
+              ]))) : null,
+            ]) : null,
             m('p', unsaved() ? t('Unsaved edits') : t('No unsaved edits')),
             latest ? m('section.conflict', { role: 'alert' }, [
               m('h4', t('Newer server revision {value0}', { value0: latest.revision })),
               m('pre', JSON.stringify(latest.content, null, 2)),
               m(Button, { label: t('Keep my edits against this revision'), disabled: busy, onclick: () => {
+                if (commentText.trim() && !window.confirm(t('Discard your unsent comment before changing revisions?'))) return;
                 selected = latest!; latest = undefined;
                 savedText = JSON.stringify(selected.content, null, 2);
+                comments = []; commentsLoaded = false; commentText = commentReference = ''; commentOffset = 0;
                 message = t('Your edits are preserved against the newer revision. Review them, then save explicitly.');
               } }),
               m(Button, { label: t('Discard my edits and use server version'), disabled: busy, onclick: () => {
-                if (!window.confirm(t('Discard your unsaved edits and use the server version?'))) return;
+                if (!window.confirm(t('Discard your unsaved edits and comment and use the server version?'))) return;
                 selected = latest!; latest = undefined;
                 text = savedText = JSON.stringify(selected.content, null, 2);
+                comments = []; commentsLoaded = false; commentText = commentReference = ''; commentOffset = 0;
               } }),
             ]) : null,
-            selected.editable ? m(Button, { label: t('Save draft'), disabled: busy || stale || !!latest || !unsaved(),
+            selected.editable ? m(Button, { label: t('Save draft'), disabled: busy || stale || !editingHoldId || !!latest || !unsaved(),
               onclick: () => void run(saveDocument) }) : null,
+            m('section.comments', { 'aria-labelledby': 'comments-heading' }, [
+              m('h4#comments-heading', t('Comments on revision {value0}', { value0: selected.revision })),
+              m('p', t('Comments are visible to everyone authorized to read this revision, including recipients of shared documents.')),
+              m(Button, { label: t('Refresh comments'), disabled: busy || stale,
+                onclick: () => void run(loadComments) }),
+              commentsLoaded ? comments.length
+                ? m('ol.comment-list', comments.map(comment => m('li', { key: comment.id }, [
+                  m('strong', comment.authorName || t('Workspace member')),
+                  m('time', { datetime: comment.createdAt }, ` · ${formatDate(comment.createdAt)}`),
+                  comment.itemReference ? m('p', t('Item reference: {value0}', { value0: comment.itemReference })) : null,
+                  m('p.comment-text', comment.text),
+                ]))) : m('p', t('No comments on this page.'))
+                : m('p', t('Refresh to load comments for this revision.')),
+              m('.actions', [
+                m(Button, { label: t('Previous comments'), disabled: busy || stale || commentOffset === 0,
+                  onclick: () => void run(() => loadComments(commentOffset - 100)) }),
+                m(Button, { label: t('Next comments'), disabled: busy || stale || !commentsLoaded || comments.length < 100,
+                  onclick: () => void run(() => loadComments(commentOffset + 100)) }),
+              ]),
+              m('form', { onsubmit: (event: Event) => { event.preventDefault(); void run(addComment); } }, [
+                field('comment-reference', t('Item reference (optional)'), commentReference, value => { commentReference = value; }, false),
+                m('.row.field-row', m(TextArea, {
+                  id: 'comment-text', label: t('Comment'), value: commentText, rows: 4,
+                  oninput: (value) => { commentText = value; },
+                })),
+                m(SubmitButton, { label: t('Add comment'),
+                  disabled: busy || stale || !commentText.trim() || commentText.length > 4000 || commentReference.length > 512 }),
+              ]),
+            ]),
             selected.draft && ['owner', 'admin'].includes(workspace.role) ? m('div.actions', [
               m(Button, { label: t('Publish saved revision'), disabled: busy || stale || unsaved(), onclick: () => void run(async () => {
                 await api(`/workspaces/${workspace!.id}/documents/${selected!.id}/publication`, 'PUT', { revision: selected!.revision });
@@ -585,6 +757,7 @@ const route: m.RouteResolver = {
     if (path !== currentRoute) invitationToken = '';
     if (path !== currentRoute && session) {
       text = savedText; latest = undefined;
+      comments = []; commentsLoaded = false; commentText = commentReference = ''; commentOffset = 0;
       await run(async () => {
         await refreshRoles();
         if (nextAdministration || nextAccountView) return;
