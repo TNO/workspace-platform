@@ -46,6 +46,118 @@ test('backs up existing data before importing a replacement', () => {
   assert.equal(provider.export(), replacement);
 });
 
+test('ordinary writes persist edits without replacing the import backup', () => {
+  const provider = createLocalProvider(new MapStorage());
+  const initial = { schemaVersion: 1 as const, workspaces: [] };
+  const imported = {
+    schemaVersion: 1 as const,
+    workspaces: [{ id: 'w', name: 'Research', version: 1, content: { notes: 'Initial' } }],
+  };
+  const edited = {
+    ...imported,
+    workspaces: [{ ...imported.workspaces[0], content: { notes: 'Edited' } }],
+  };
+  provider.import(JSON.stringify(initial));
+  provider.import(JSON.stringify(imported));
+
+  provider.write(edited);
+
+  assert.deepEqual(provider.read(), edited);
+  assert.equal(provider.backup(), JSON.stringify(initial));
+});
+
+test('ordinary writes reject invalid JSON numbers without changing stored data', () => {
+  const provider = createLocalProvider(new MapStorage());
+  const original = {
+    schemaVersion: 1 as const,
+    workspaces: [{ id: 'w', name: 'Research', version: 1, content: { value: 1 } }],
+  };
+  provider.write(original);
+
+  assert.throws(() => provider.write({
+    ...original,
+    workspaces: [{ ...original.workspaces[0], content: { value: Number.POSITIVE_INFINITY } }],
+  }));
+  assert.deepEqual(provider.read(), original);
+});
+
+test('ordinary writes reject non-JSON content instead of silently dropping it', () => {
+  const provider = createLocalProvider(new MapStorage());
+  const original = {
+    schemaVersion: 1 as const,
+    workspaces: [{ id: 'w', name: 'Research', version: 1, content: { value: 1 } }],
+  };
+  provider.write(original);
+  const invalid = JSON.parse(JSON.stringify(original));
+  invalid.workspaces[0].content.missing = undefined;
+
+  assert.throws(() => provider.write(invalid));
+  assert.deepEqual(provider.read(), original);
+});
+
+test('ordinary writes reject non-JSON objects instead of converting them', () => {
+  const provider = createLocalProvider(new MapStorage());
+  const original = {
+    schemaVersion: 1 as const,
+    workspaces: [{ id: 'w', name: 'Research', version: 1, content: { value: 1 } }],
+  };
+  provider.write(original);
+  const invalid = JSON.parse(JSON.stringify(original));
+  invalid.workspaces[0].content.value = new Date('2026-01-01T00:00:00.000Z');
+
+  assert.throws(() => provider.write(invalid));
+  assert.deepEqual(provider.read(), original);
+});
+
+test('ordinary writes reject invalid workspace envelopes without changing stored data', () => {
+  const provider = createLocalProvider(new MapStorage());
+  const original = { schemaVersion: 1 as const, workspaces: [] };
+  provider.write(original);
+
+  assert.throws(() => provider.write(JSON.parse('{"schemaVersion":1,"workspaces":"invalid"}')));
+  assert.deepEqual(provider.read(), original);
+});
+
+test('ordinary writes do not replace unread legacy or corrupt stored data', () => {
+  for (const previous of ['{"schemaVersion":0,"name":"Old"}', '{invalid']) {
+    const storage = new MapStorage();
+    storage.setItem('workspace-platform:data', previous);
+    const provider = createLocalProvider(storage);
+
+    assert.throws(() => provider.write({ schemaVersion: 1, workspaces: [] }));
+    assert.equal(storage.getItem('workspace-platform:data'), previous);
+  }
+});
+
+test('ordinary writes work after read migrates stored data and preserves its backup', () => {
+  const storage = new MapStorage();
+  const legacy = '{"schemaVersion":0,"name":"Old"}';
+  storage.setItem('workspace-platform:data', legacy);
+  const provider = createLocalProvider(storage, {
+    migrations: {
+      0: () => ({ schemaVersion: 1, workspaces: [{ id: 'w', name: 'Old', version: 1, content: {} }] }),
+    },
+  });
+
+  const data = provider.read();
+  data.workspaces[0].name = 'Updated';
+  provider.write(data);
+
+  assert.equal(provider.read().workspaces[0].name, 'Updated');
+  assert.equal(provider.migrationBackup(), legacy);
+});
+
+test('ordinary writes propagate storage failures without changing existing data', () => {
+  const storage = new MapStorage();
+  const provider = createLocalProvider(storage);
+  const original = { schemaVersion: 1 as const, workspaces: [] };
+  provider.write(original);
+  storage.setItem = () => { throw new Error('Storage full'); };
+
+  assert.throws(() => provider.write(original), /Storage full/);
+  assert.deepEqual(provider.read(), original);
+});
+
 test('migrates version-zero workspace data and retains a copy of the source', () => {
   const provider = createLocalProvider(new MapStorage(), {
     migrations: {
@@ -68,6 +180,11 @@ test('migrates version-zero workspace data and retains a copy of the source', ()
     schemaVersion: 1,
     workspaces: [{ id: 'legacy', name: 'Old workspace', version: 1, content: {} }],
   });
+  provider.write({
+    schemaVersion: 1,
+    workspaces: [{ id: 'legacy', name: 'Edited', version: 2, content: {} }],
+  });
+  assert.equal(provider.migrationBackup(), legacy);
 });
 
 test('reset preserves a backup and returns an empty workspace', () => {

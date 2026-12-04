@@ -59,6 +59,8 @@ CI enables them and also runs a local Wrangler deployment dry-run.
 
 The demo runs without an API: it imports and exports versioned workspace JSON in browser storage, retains backups before replacement or reset, and can accept consumer-supplied import adapters. Its crime-script adapter preserves the complete `schemaVersion: 3` model as opaque workspace content without adding crime-script types to the framework contract. No deployment, identity tenant, paid resource, or package publication is configured by this repository.
 
+The local provider's `write` saves a validated current-schema snapshot without changing import or migration backups. It refuses to overwrite legacy or invalid stored data: first use `read` to migrate configured legacy formats or `import` for a backed-up replacement. Storage and validation errors propagate to the caller.
+
 The local JSON envelope is intentionally small; `content` is opaque to the framework and may contain a crime-script model, morphological boxes, or another consumer-owned collection:
 
 ```json

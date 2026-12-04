@@ -74,6 +74,25 @@ export function createLocalProvider(
 
   return {
     read,
+    write(data) {
+      const serialized = JSON.stringify(data, function (this: object, key, value: unknown) {
+        const source: unknown = Reflect.get(this, key);
+        const optionalDescription = key === 'description' && value === undefined
+          && data.workspaces.some(workspace => workspace === this);
+        if ((!optionalDescription && value === undefined)
+          || typeof value === 'function' || typeof value === 'symbol' || typeof value === 'bigint'
+          || (typeof value === 'number' && !Number.isFinite(value))
+          || (source !== null && typeof source === 'object'
+            && (typeof Reflect.get(source, 'toJSON') === 'function'
+              || (!Array.isArray(source) && Object.getPrototypeOf(source) !== Object.prototype
+                && Object.getPrototypeOf(source) !== null)))) throw new Error('Invalid workspace data');
+        return value;
+      });
+      const { value } = parseData(serialized, {});
+      const previous = storage.getItem(DATA_KEY);
+      if (previous !== null) parseData(previous, {});
+      storage.setItem(DATA_KEY, JSON.stringify(value));
+    },
     import(data) {
       let parsed: unknown;
       try {

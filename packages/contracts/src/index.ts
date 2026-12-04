@@ -21,6 +21,8 @@ export interface WorkspaceData {
 
 export interface LocalProvider {
   read(): WorkspaceData;
+  /** Save a current-schema snapshot; existing legacy data must first be migrated by read or import. */
+  write(data: WorkspaceData): void;
   import(data: string): void;
   export(): string;
   backup(): string | null;
