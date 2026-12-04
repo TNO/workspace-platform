@@ -5,7 +5,7 @@ Priority: medium
 Subsystem: consumer
 Depends on: 0002
 Owner: unassigned
-Agent: unassigned
+Agent: Copilot
 
 ## Context
 Adopt the shared local contract in PAX without breaking its existing public Pages and offline use.
@@ -21,3 +21,7 @@ Adopt the shared local contract in PAX without breaking its existing public Page
 
 ## Agent Notes
 - Blocked because the PAX repository and representative PAX data/schema are not configured in this workspace; migration cannot be verified without the consumer.
+- 2026-12-04: PAX is available as `TNO/crime_scripts`; standalone refactor delegated to an isolated PAX session. User chose one PAX codebase, GitHub Pages standalone, and same-origin managed deployment with per-script documents and versioned taxonomy snapshots. Shared-package availability and the managed taxonomy/permission design remain to be resolved; no package publication or deployment is authorized.
+- 2026-12-04: PAX branch `pax-standalone-storage`, commit `706872b27bc3ebeece5dc03d20380ee84d07645a`, introduces a model-storage seam and regression tests without changing storage keys or migrating data. GUI typecheck, 173 tests (one skipped), Pages build, core/generator tests and typechecks passed. This does not yet adopt the shared provider, back up and validate existing-data migration, or establish end-to-end offline browser operation. Both framework packages are private, unpublished, and unavailable on the platform's remote default branch; agree a reproducible dependency distribution path before completing adoption.
+- 2026-12-04: User agreed to a separate `pax-workspace` composition repository consuming pinned versions of the existing PAX and workspace-platform repositories, with tested automated updates. Keep editor code in PAX and generic infrastructure in workspace-platform. The PAX session continues independent migration-backup and offline-browser work; actual shared-provider integration still needs a reproducible dependency path.
+- 2026-12-04: PAX branch `pax-standalone-storage` commit `c35d02f3d8ed9125cddc2c7f6daeea59d2fd5d95` adds validated schema migration and a verified, versioned local history before changed data is replaced, including preview data. GUI typecheck and 183 tests passed (one skipped), as did Pages build and core/generator tests/typechecks. A browser check showed migration, backup and browsing with networking disabled after load; a cold offline reload timed out. Shared-provider adoption and full offline-start behavior remain unverified; the implementation is committed in the separate PAX worktree, not merged or deployed.
