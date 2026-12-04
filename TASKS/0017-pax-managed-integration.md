@@ -25,3 +25,11 @@ Add an opt-in managed mode for PAX while retaining its standalone editor and loc
 - 2026-12-04: User agreed on a separate `pax-workspace` composition repository, using pinned/tested versions of `TNO/crime_scripts` and `TNO/workspace-platform`; PAX-specific Auth0 and Cloudflare configuration belong to that deployment. Sign in once and present authorized scripts across accessible workspaces, enforcing each workspace's and document's permissions separately. Per-script documents and versioned taxonomy snapshots were selected; taxonomy visibility and dependency handling still need design. The existing staging instance is not authorized for migration or replacement by this decision.
 - 2026-12-04: Created private repository `TNO/pax` for composition at the user's request. It has not yet been registered locally or configured to consume the two source repositories.
 - 2026-12-04: Composition is now configured and pushed on `pax-composition-foundation` at `7aa1d7345471595e5d0f9794c26e2e0589071874`; standalone integration is complete. Managed-mode implementation and the taxonomy visibility/dependency decisions remain open; the composition foundation is not a managed deployment.
+- 2026-12-04: User chose one instance-wide taxonomy catalogue to support reuse
+  across workspaces. Active workspace members can read it; any workspace
+  administrator may edit it. Script revisions pin immutable catalogue versions
+  and script permissions remain separate. Related-script links remain present
+  when targets are deleted or inaccessible, showing an indistinguishable
+  unavailable state without revealing target metadata. Catalogue storage,
+  versioning, dependency validation, and deployment integration remain to be
+  designed and implemented; no deployment or publication is authorized.
