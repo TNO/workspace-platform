@@ -243,6 +243,10 @@ test('exposes authenticated workspace operations with authorization and safe con
   const unauthorized = await api.request('/api/v1/workspaces', { method: 'POST' });
   assert.equal(unauthorized.status, 401);
 
+  const unauthenticatedMe = await api.request('/api/v1/me');
+  assert.equal(unauthenticatedMe.status, 401);
+  assert.equal(unauthenticatedMe.headers.get('cache-control'), 'no-store');
+
   const created = await api.request('/api/v1/workspaces', {
     method: 'POST',
     headers: { authorization: 'Bearer owner-token', 'content-type': 'application/json' },
@@ -257,8 +261,14 @@ test('exposes authenticated workspace operations with authorization and safe con
   const initialSyncResponse = await api.request(`/api/v1/workspaces/${workspace.id}/sync`, {
     headers: { authorization: 'Bearer member-token' },
   });
+  assert.equal(initialSyncResponse.headers.get('cache-control'), 'no-store');
   const initialSync = await initialSyncResponse.json() as { documents: unknown[]; cursor: string };
   assert.deepEqual(initialSync.documents, []);
+  const workspaceList = await api.request(`/api/v1/workspaces/${workspace.id}/documents`, {
+    headers: { authorization: 'Bearer editor-token' },
+  });
+  assert.equal(workspaceList.status, 200);
+  assert.equal(workspaceList.headers.get('cache-control'), 'no-store');
 
   const save = (content: unknown) => api.request(
     `/api/v1/workspaces/${workspace.id}/documents/document-1`,
@@ -268,14 +278,32 @@ test('exposes authenticated workspace operations with authorization and safe con
       body: JSON.stringify({ mutationId: 'save-1', expectedRevision: null, content }),
     },
   );
-  assert.equal((await save({ title: 'Draft' })).status, 201);
+  const savedDraft = await save({ title: 'Draft' });
+  assert.equal(savedDraft.status, 201);
+  assert.equal(savedDraft.headers.get('cache-control'), 'no-store');
   assert.equal((await save({ title: 'Different payload' })).status, 409);
+  const memberWrite = await api.request(
+    `/api/v1/workspaces/${workspace.id}/documents/document-1`,
+    {
+      method: 'PUT',
+      headers: { authorization: 'Bearer member-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ mutationId: 'member-write', expectedRevision: 1, content: { title: 'Denied' } }),
+    },
+  );
+  assert.equal(memberWrite.status, 403);
+  assert.equal(memberWrite.headers.get('cache-control'), 'no-store');
+  const listedDrafts = await api.request(`/api/v1/workspaces/${workspace.id}/documents`, {
+    headers: { authorization: 'Bearer editor-token' },
+  });
+  assert.deepEqual((await listedDrafts.json() as Array<{ id: string; permission: string }>).map(({ id, permission }) =>
+    ({ id, permission })), [{ id: 'document-1', permission: 'edit' }]);
 
   const draftForMember = await api.request(
     `/api/v1/workspaces/${workspace.id}/documents/document-1?visibility=draft`,
     { headers: { authorization: 'Bearer member-token' } },
   );
   assert.equal(draftForMember.status, 404);
+  assert.equal(draftForMember.headers.get('cache-control'), 'no-store');
   const draftForAdmin = await api.request(
     `/api/v1/workspaces/${workspace.id}/documents/document-1?visibility=draft`,
     { headers: { authorization: 'Bearer admin-token' } },
@@ -291,6 +319,7 @@ test('exposes authenticated workspace operations with authorization and safe con
     },
   );
   assert.equal(publish.status, 200);
+  assert.equal(publish.headers.get('cache-control'), 'no-store');
   const deltaResponse = await api.request(
     `/api/v1/workspaces/${workspace.id}/sync?cursor=${encodeURIComponent(initialSync.cursor)}`,
     { headers: { authorization: 'Bearer member-token' } },

@@ -94,6 +94,10 @@ export function createWorkspaceApi({
   const app = new Hono<AuthenticatedEnvironment>();
   const authenticate = requireAccessToken(verifier);
   const changeFeed = createChangeFeed(storage, cursorSecret);
+  const preventStorage = async (context: Context<AuthenticatedEnvironment>, next: () => Promise<void>) => {
+    context.header('cache-control', 'no-store');
+    await next();
+  };
   const isPlatformAdministrator = (actor: IdentityKey) => platformAdministrators.some(
     admin => admin.issuer === actor.issuer && admin.subject === actor.subject);
   const isPrivacyOperator = (actor: IdentityKey) => privacyOperators.some(
@@ -121,6 +125,14 @@ export function createWorkspaceApi({
   }
 
   app.get('/api/v1/health', (context) => context.json({ status: 'ok' }));
+  for (const path of [
+    '/api/v1/me',
+    '/api/v1/me/*',
+    '/api/v1/workspaces/:workspaceId/documents',
+    '/api/v1/workspaces/:workspaceId/documents/*',
+    '/api/v1/workspaces/:workspaceId/sync',
+    '/api/v1/workspaces/:workspaceId/received',
+  ]) app.use(path, preventStorage);
   app.use('/api/v1/workspaces', authenticate);
   app.use('/api/v1/workspaces/*', authenticate);
   app.use('/api/v1/invitations/*', authenticate);
