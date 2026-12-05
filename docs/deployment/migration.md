@@ -29,8 +29,8 @@ The instance-wide managed catalogue is deliberately not included in workspace
 migration manifests. Export refuses to run while the source instance has an
 active catalogue because opaque documents may pin its versions; the framework
 does not silently omit those dependencies or merge catalogues. Cross-instance
-catalogue reconciliation must be completed through a separate, explicitly
-approved workflow before workspace migration is supported for that instance.
+catalogue reconciliation is not implemented, so workspace migration is
+unavailable for instances with an active catalogue.
 
 Output files are exclusively created with mode `0600`; existing paths are never
 overwritten. Inspect and dry-run print only counts/checksums. They do not print

@@ -173,7 +173,7 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
     if (version !== 13) throw new MigrationValidationError('Migration export requires schema version 13.');
     const catalogue = await database.get('SELECT current_version FROM instance_catalogue_state WHERE singleton_id = 1');
     if (!catalogue || catalogue.current_version !== null) {
-      throw new MigrationValidationError('Export or reconcile the instance catalogue separately before migrating workspaces.');
+      throw new MigrationValidationError('Workspace migration is unavailable while an instance catalogue is active; catalogue reconciliation is not implemented.');
     }
     const inIds = placeholders(workspaceIds.length);
     const parameters = workspaceIds;

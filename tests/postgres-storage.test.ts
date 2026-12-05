@@ -391,5 +391,5 @@ test('PostgreSQL serializes instance catalogue publication and preserves histori
   const latest = await database.getInstanceCatalogue(member);
   assert.ok(latest);
   assert.deepEqual(await database.getInstanceCatalogue(member, latest.catalogueVersion), latest);
-  await assert.rejects(database.exportMigration([workspaceId], 'test operator'), /instance catalogue separately/u);
+  await assert.rejects(database.exportMigration([workspaceId], 'test operator'), /catalogue reconciliation is not implemented/u);
 });

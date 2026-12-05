@@ -96,7 +96,7 @@ test('one immutable instance catalogue is readable by members and writable by wo
   assert.deepEqual(competing.map(response => response.status).sort(), [201, 409]);
   const latest = await request('member-token');
   assert.ok(['catalogue-3', 'catalogue-4'].includes((await latest.json() as { catalogueVersion: string }).catalogueVersion));
-  await assert.rejects(storage.exportMigration(['catalogue-admins'], 'test operator'), /instance catalogue separately/u);
+  await assert.rejects(storage.exportMigration(['catalogue-admins'], 'test operator'), /catalogue reconciliation is not implemented/u);
   assert.equal((await api.request('/api/v1/workspaces/catalogue-readers/documents/private-script?visibility=draft', {
     headers: { authorization: 'Bearer admin-token' },
   })).status, 404);

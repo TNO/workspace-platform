@@ -143,7 +143,7 @@ test('D1 stores immutable instance catalogue versions with member-read and admin
     const rejected = competing.find(result => result.status === 'rejected');
     assert.ok(rejected && rejected.status === 'rejected');
     assert.ok(rejected.reason instanceof RevisionConflictError);
-    await assert.rejects(storage.exportMigration(['catalogue'], 'test operator'), /instance catalogue separately/u);
+    await assert.rejects(storage.exportMigration(['catalogue'], 'test operator'), /catalogue reconciliation is not implemented/u);
   } finally {
     await runtime.dispose();
   }

@@ -68,7 +68,7 @@ export function createMigrationOperations(db: OperationsSql, transaction: Transa
     if (version !== 13) throw new MigrationValidationError('Migration export requires schema version 13.');
     const catalogue = await db.prepare('SELECT current_version FROM instance_catalogue_state WHERE singleton_id = 1').get();
     if (!catalogue || catalogue.current_version !== null) {
-      throw new MigrationValidationError('Export or reconcile the instance catalogue separately before migrating workspaces.');
+      throw new MigrationValidationError('Workspace migration is unavailable while an instance catalogue is active; catalogue reconciliation is not implemented.');
     }
     const state = { schemaVersion: version, tables };
     validateMigrationState(state);
