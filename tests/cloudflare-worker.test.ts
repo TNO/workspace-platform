@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createSign, generateKeyPairSync } from 'node:crypto';
 import { afterEach, beforeEach, test } from 'node:test';
 import { Miniflare } from 'miniflare';
 import worker, { type WorkerEnv } from '../apps/cloudflare/src/index.js';
@@ -8,6 +9,8 @@ const assets = new Map([
   ['/index.html', '<!doctype html><title>Workspace</title>'],
   ['/assets/app.js', 'export const ready = true;'],
 ]);
+const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'catalogue-key', alg: 'RS256', use: 'sig' };
 
 let runtime: Miniflare;
 let database: WorkerEnv['DB'];
@@ -70,6 +73,63 @@ test('Worker serves same-origin assets and navigation but never returns SPA HTML
     headers: { authorization: 'Bearer invalid' },
   }), env);
   assert.equal(protectedApi.status, 401);
+});
+
+test('Worker authorizes immutable catalogue reads and writes through OIDC', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ keys: [jwk] });
+  try {
+    const owner = { issuer: 'https://id.example.test/', subject: 'catalogue-owner' };
+    const member = { issuer: owner.issuer, subject: 'catalogue-member' };
+    const storage = createD1Storage(database);
+    await storage.createWorkspace({ id: 'catalogue-worker', name: 'Catalogue', owner });
+    await storage.setMembership({ workspaceId: 'catalogue-worker', actor: owner, member, role: 'member' });
+    const makeToken = (subject: string) => {
+      const now = Math.floor(Date.now() / 1000);
+      const unsigned = [
+        Buffer.from(JSON.stringify({ alg: 'RS256', kid: 'catalogue-key' })).toString('base64url'),
+        Buffer.from(JSON.stringify({
+          iss: owner.issuer, aud: 'workspace-api', sub: subject, scope: 'workspace:read',
+          iat: now, exp: now + 60,
+        })).toString('base64url'),
+      ].join('.');
+      return `${unsigned}.${createSign('RSA-SHA256').update(unsigned).sign(privateKey).toString('base64url')}`;
+    };
+    const env = environment({ OIDC_JWKS_URL: 'https://id.example.test/jwks' });
+    const call = (subject: string, method: 'GET' | 'PUT', body?: object, query = '') => worker.fetch(
+      request(`/api/v1/instance/catalogue${query}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${makeToken(subject)}`,
+          'content-type': 'application/json',
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      }),
+      env,
+    );
+
+    const missing = await call(owner.subject, 'GET');
+    assert.equal(missing.status, 404);
+    assert.equal(missing.headers.get('cache-control'), 'no-store');
+    const published = await call(owner.subject, 'PUT', {
+      expectedVersion: null, catalogueVersion: 'catalogue-worker-1', content: { taxonomy: { cast: [] } },
+    });
+    assert.equal(published.status, 201);
+    assert.equal(published.headers.get('cache-control'), 'no-store');
+    const publishedValue = await published.json() as { catalogueVersion: string; createdAt: string };
+    assert.equal(publishedValue.catalogueVersion, 'catalogue-worker-1');
+    assert.ok(Number.isFinite(Date.parse(publishedValue.createdAt)));
+    const read = await call(member.subject, 'GET', undefined, '?version=catalogue-worker-1');
+    assert.equal(read.status, 200);
+    assert.equal((await read.json() as { catalogueVersion: string }).catalogueVersion, 'catalogue-worker-1');
+    const forbidden = await call(member.subject, 'PUT', {
+      expectedVersion: 'catalogue-worker-1', catalogueVersion: 'catalogue-worker-2', content: {},
+    });
+    assert.equal(forbidden.status, 403);
+    assert.equal(forbidden.headers.get('cache-control'), 'no-store');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('Worker exposes only public OIDC/UI config and fails closed on invalid security settings', async () => {
