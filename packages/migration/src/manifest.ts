@@ -66,14 +66,15 @@ export function stateChecksum(state: MigrationState): string {
 }
 
 export function validateMigrationState(value: unknown): asserts value is MigrationState {
-  if (!record(value) || (value.schemaVersion !== 10 && value.schemaVersion !== 11 && value.schemaVersion !== 12) || !record(value.tables)
+  if (!record(value) || (value.schemaVersion !== 10 && value.schemaVersion !== 11
+    && value.schemaVersion !== 12 && value.schemaVersion !== 13) || !record(value.tables)
     || Object.keys(value).some(key => !['schemaVersion', 'tables'].includes(key))
     || Buffer.byteLength(JSON.stringify(value)) > MAX_EXPORT_BYTES) {
     throw new MigrationValidationError('Unsupported or oversized migration state.');
   }
   const tablesForVersion = migrationTables.filter(table =>
     !(value.schemaVersion === 10 && table === 'document_comments')
-    && !(value.schemaVersion !== 12 && table === 'document_editing_holds'));
+    && !(value.schemaVersion !== 12 && value.schemaVersion !== 13 && table === 'document_editing_holds'));
   if (Object.keys(value.tables).length !== tablesForVersion.length) throw new MigrationValidationError('Unsupported migration tables.');
   let count = 0;
   for (const table of tablesForVersion) {
@@ -198,9 +199,9 @@ export function validateMigrationState(value: unknown): asserts value is Migrati
 
 export function upgradeMigrationState(state: MigrationState): MigrationState {
   validateMigrationState(state);
-  if (state.schemaVersion === 12) return state;
+  if (state.schemaVersion === 13) return state;
   return {
-    schemaVersion: 12,
+    schemaVersion: 13,
     tables: { ...state.tables, ...(state.schemaVersion === 10 ? { document_comments: [] } : {}), document_editing_holds: [] },
   };
 }

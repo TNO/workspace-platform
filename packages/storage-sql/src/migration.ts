@@ -64,7 +64,13 @@ export function createMigrationOperations(db: OperationsSql, transaction: Transa
       const right = canonicalJson(b);
       return left < right ? -1 : left > right ? 1 : 0;
     });
-    const state = { schemaVersion: await schemaVersion(), tables };
+    const version = await schemaVersion();
+    if (version !== 13) throw new MigrationValidationError('Migration export requires schema version 13.');
+    const catalogue = await db.prepare('SELECT current_version FROM instance_catalogue_state WHERE singleton_id = 1').get();
+    if (!catalogue || catalogue.current_version !== null) {
+      throw new MigrationValidationError('Export or reconcile the instance catalogue separately before migrating workspaces.');
+    }
+    const state = { schemaVersion: version, tables };
     validateMigrationState(state);
     return state;
   }

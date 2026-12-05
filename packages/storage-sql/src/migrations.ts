@@ -304,6 +304,35 @@ export const migrations = [
       CREATE INDEX document_editing_holds_document_idx ON document_editing_holds(workspace_id, document_id);
     `,
   },
+  {
+    version: 13,
+    sql: `
+      CREATE TABLE instance_catalogue_versions (
+        catalogue_version TEXT PRIMARY KEY CHECK (length(catalogue_version) BETWEEN 1 AND 200),
+        content_json TEXT NOT NULL,
+        created_by_issuer TEXT NOT NULL,
+        created_by_subject TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (created_by_issuer, created_by_subject) REFERENCES identities(issuer, subject)
+      );
+      CREATE TABLE instance_catalogue_state (
+        singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+        current_version TEXT,
+        FOREIGN KEY (current_version) REFERENCES instance_catalogue_versions(catalogue_version)
+      );
+      INSERT INTO instance_catalogue_state (singleton_id, current_version) VALUES (1, NULL);
+      CREATE TABLE instance_catalogue_audit (
+        id TEXT PRIMARY KEY,
+        catalogue_version TEXT NOT NULL,
+        actor_issuer TEXT NOT NULL,
+        actor_subject TEXT NOT NULL,
+        action TEXT NOT NULL CHECK (action = 'catalogue.publish'),
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (catalogue_version) REFERENCES instance_catalogue_versions(catalogue_version),
+        FOREIGN KEY (actor_issuer, actor_subject) REFERENCES identities(issuer, subject)
+      );
+    `,
+  },
 ] as const;
 
 export const LATEST_SCHEMA_VERSION = migrations.at(-1)?.version ?? 0;

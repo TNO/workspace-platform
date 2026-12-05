@@ -1,6 +1,6 @@
 # 0017 PAX managed integration
 
-Status: blocked
+Status: in_progress
 Priority: medium
 Subsystem: consumer
 Depends on: 0004, 0005, 0006, 0007, 0008, 0011
@@ -33,3 +33,13 @@ Add an opt-in managed mode for PAX while retaining its standalone editor and loc
   unavailable state without revealing target metadata. Catalogue storage,
   versioning, dependency validation, and deployment integration remain to be
   designed and implemented; no deployment or publication is authorized.
+- 2026-12-05: Resumed implementation. PAX adapter exports opaque managed
+  catalogue/script revision helpers; workspace-platform is adding the
+  instance-scoped catalogue store and authorization seam. No deployment,
+  publication, or push.
+- 2026-12-05: Added the generic instance catalogue storage/API contract. Reads
+  require active membership; publication requires any workspace owner/admin,
+  appends an immutable version, and compares the expected current version.
+  Workspace migration deliberately refuses active catalogues until a separate
+  explicit catalogue reconciliation workflow exists. PAX managed editor/UI,
+  revocation/cache handling, and deployment integration remain incomplete.

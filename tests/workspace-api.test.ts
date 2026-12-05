@@ -22,6 +22,89 @@ const identities = new Map([
   ['unverified-token', { issuer: invited.issuer, subject: 'unverified' }],
 ]);
 
+test('one immutable instance catalogue is readable by members and writable by workspace admins only', async () => {
+  const storage = createSqliteStorage(new DatabaseSync(':memory:'));
+  await storage.migrate();
+  await storage.createWorkspace({ id: 'catalogue-readers', name: 'Readers', owner });
+  await storage.createWorkspace({ id: 'catalogue-admins', name: 'Admins', owner });
+  await storage.setMembership({ workspaceId: 'catalogue-readers', actor: owner, member, role: 'member' });
+  await storage.setMembership({ workspaceId: 'catalogue-admins', actor: owner, member: admin, role: 'admin' });
+  await storage.setMembership({ workspaceId: 'catalogue-readers', actor: owner, member: editor, role: 'editor' });
+  await storage.saveDocument({
+    workspaceId: 'catalogue-readers', documentId: 'private-script', actor: owner, mutationId: 'private-script',
+    expectedRevision: null, content: { title: 'Private script' },
+  });
+  const api = createWorkspaceApi({
+    storage,
+    cursorSecret: 'test-secret-with-more-than-thirty-two-bytes',
+    verifier: { async verify(token) {
+      const principal = identities.get(token);
+      if (!principal) throw new Error('test token rejected');
+      return principal;
+    } },
+  });
+  const path = '/api/v1/instance/catalogue';
+  const request = (token: string, method = 'GET', body?: object, suffix = '') =>
+    api.request(`${path}${suffix}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  const first = { catalogueVersion: 'catalogue-1', content: { taxonomy: { cast: [{ id: 'role-1', name: 'Observer' }] } } };
+  const missing = await request('member-token');
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get('cache-control'), 'no-store');
+  const unauthorized = await request('member-token', 'PUT', { expectedVersion: null, ...first });
+  assert.equal(unauthorized.status, 403);
+  assert.equal(unauthorized.headers.get('cache-control'), 'no-store');
+  assert.equal((await request('editor-token', 'PUT', { expectedVersion: null, ...first })).status, 403);
+  let deeplyNested: unknown = 'leaf';
+  for (let depth = 0; depth < 65; depth++) deeplyNested = [deeplyNested];
+  assert.equal((await request('admin-token', 'PUT', {
+    expectedVersion: null, catalogueVersion: 'too-deep', content: deeplyNested,
+  })).status, 400);
+  assert.equal((await request('admin-token', 'PUT', {
+    expectedVersion: null, catalogueVersion: 'too-large', content: { data: 'x'.repeat(1_900_001) },
+  })).status, 400);
+  assert.equal((await request('admin-token', 'PUT', { expectedVersion: null, ...first })).status, 201);
+  const read = await request('member-token');
+  assert.equal(read.status, 200);
+  assert.equal(read.headers.get('cache-control'), 'no-store');
+  const readValue = await read.json() as typeof first & { createdAt: string };
+  assert.equal(readValue.catalogueVersion, first.catalogueVersion);
+  assert.deepEqual(readValue.content, first.content);
+  assert.ok(Number.isFinite(Date.parse(readValue.createdAt)));
+  const historical = await request('member-token', 'GET', undefined, '?version=catalogue-1');
+  assert.equal(historical.status, 200);
+  assert.equal((await historical.json() as { catalogueVersion: string }).catalogueVersion, 'catalogue-1');
+  const second = { catalogueVersion: 'catalogue-2', content: { taxonomy: { cast: [{ id: 'role-1', name: 'Observer' }, { id: 'role-2', name: 'Analyst' }] } } };
+  assert.equal((await request('admin-token', 'PUT', { expectedVersion: 'catalogue-1', ...second })).status, 201);
+  const stale = await request('admin-token', 'PUT', { expectedVersion: 'catalogue-1', ...second });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.headers.get('cache-control'), 'no-store');
+  assert.equal((await request('admin-token', 'PUT', { expectedVersion: 'catalogue-2', ...first })).status, 409);
+  assert.equal((await request('admin-token', 'GET', undefined, '?version=catalogue-1')).status, 200);
+  assert.equal((await request('admin-token', 'GET', undefined, '?version=missing')).status, 404);
+  const competing = await Promise.all([
+    request('admin-token', 'PUT', {
+      expectedVersion: 'catalogue-2', catalogueVersion: 'catalogue-3', content: { edition: 3 },
+    }),
+    request('admin-token', 'PUT', {
+      expectedVersion: 'catalogue-2', catalogueVersion: 'catalogue-4', content: { edition: 4 },
+    }),
+  ]);
+  assert.deepEqual(competing.map(response => response.status).sort(), [201, 409]);
+  const latest = await request('member-token');
+  assert.ok(['catalogue-3', 'catalogue-4'].includes((await latest.json() as { catalogueVersion: string }).catalogueVersion));
+  await assert.rejects(storage.exportMigration(['catalogue-admins'], 'test operator'), /instance catalogue separately/u);
+  assert.equal((await api.request('/api/v1/workspaces/catalogue-readers/documents/private-script?visibility=draft', {
+    headers: { authorization: 'Bearer admin-token' },
+  })).status, 404);
+  await storage.setMembership({ workspaceId: 'catalogue-readers', actor: owner, member, role: null });
+  assert.equal((await request('member-token')).status, 403);
+  await storage.close();
+});
+
 test('comments require access to the exact document revision', async () => {
   const storage = createSqliteStorage(new DatabaseSync(':memory:'));
   await storage.migrate();

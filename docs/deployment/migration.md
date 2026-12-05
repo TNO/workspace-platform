@@ -8,7 +8,7 @@ No command provisions or operates a remote Cloudflare resource.
 
 ## Safety and format
 
-Exports use a versioned schema-12 JSON manifest, canonical SHA-256 state checksum,
+Exports use a versioned schema-13 JSON manifest, canonical SHA-256 state checksum,
 and authenticated AES-256-GCM encryption. Keys use PBKDF2-SHA256 with 310,000
 iterations and random salt/IV. Supply a high-entropy passphrase of at least
 16 characters through an environment variable, never a command-line value.
@@ -22,8 +22,15 @@ invitation tokens/hashes, session configuration, mutation receipts and presence.
 It cannot recognize or redact secrets or personal data embedded in consumer
 JSON; treat the entire encrypted export as sensitive.
 Existing schema-10 and schema-11 manifests are checksum-verified and upgraded
-when staged into a schema-12 target. Schema-10 manifests receive an empty
+when staged into a schema-13 target. Schema-10 manifests receive an empty
 comments collection; both versions receive an empty editing-holds collection.
+
+The instance-wide managed catalogue is deliberately not included in workspace
+migration manifests. Export refuses to run while the source instance has an
+active catalogue because opaque documents may pin its versions; the framework
+does not silently omit those dependencies or merge catalogues. Cross-instance
+catalogue reconciliation must be completed through a separate, explicitly
+approved workflow before workspace migration is supported for that instance.
 
 Output files are exclusively created with mode `0600`; existing paths are never
 overwritten. Inspect and dry-run print only counts/checksums. They do not print
@@ -104,7 +111,7 @@ preserved. The CLI does not rewrite IDs embedded in opaque consumer JSON.
 
 ## Stage and cut over
 
-Use an existing, schema-10 target database. `initialize` is a separate,
+Use an existing, schema-13 target database. `initialize` is a separate,
 policy-gated schema migration for a new or explicitly approved target:
 
 ```sh

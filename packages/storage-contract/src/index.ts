@@ -298,6 +298,20 @@ export interface EditingHold {
   createdAt: string;
 }
 
+export interface InstanceCatalogueVersion {
+  catalogueVersion: string;
+  content: JsonValue;
+  createdAt: string;
+}
+
+export interface SaveInstanceCatalogue {
+  actor: IdentityKey;
+  expectedVersion: string | null;
+  catalogueVersion: string;
+  content: JsonValue;
+  createdAt: string;
+}
+
 export interface PersonalDataExport {
   formatVersion: 1;
   exportedAt: string;
@@ -361,6 +375,8 @@ interface WorkspaceStorageOperations {
   createEditingHold(workspaceId: string, documentId: string, actor: IdentityKey, id: string, createdAt: string): void;
   listEditingHolds(workspaceId: string, actor: IdentityKey, documentId?: string, holdId?: string): EditingHold[];
   releaseEditingHold(workspaceId: string, id: string, actor: IdentityKey, operator: boolean, documentId?: string): void;
+  getInstanceCatalogue(actor: IdentityKey, catalogueVersion?: string): InstanceCatalogueVersion | null;
+  saveInstanceCatalogue(input: SaveInstanceCatalogue): InstanceCatalogueVersion;
   setMembership(input: SetWorkspaceMembership): WorkspaceMembership | null;
   createInvitation(input: CreateInvitation): InvitationRecord;
   getInvitation(id: string): InvitationRecord | null;

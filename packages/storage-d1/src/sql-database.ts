@@ -172,6 +172,9 @@ function classifyConflict(snapshots: ReadSnapshot[], writes: QueuedStatement[], 
     && (snapshotText.includes('documents') || snapshotText.includes('document_editing_holds'))) {
     return new RevisionConflictError();
   }
+  if (snapshotsChanged && writeText.includes('instance_catalogue_state')) {
+    return new RevisionConflictError();
+  }
   if (snapshotText.includes('invitations')) return new InvitationRejectedError();
   if (snapshotText.includes('workspace_privacy')) return new RevisionConflictError();
   if ((writeText.includes('update documents') || writeText.includes('update workspaces')

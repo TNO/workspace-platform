@@ -108,6 +108,47 @@ test('D1 wrappers inspect and reuse persisted schemas without implicit migration
   }
 });
 
+test('D1 stores immutable instance catalogue versions with member-read and administrator-write access', async () => {
+  const runtime = createMiniflare({ DB: 'd1-instance-catalogue' });
+  try {
+    const database = await runtime.getD1Database('DB');
+    const storage = createD1Storage(database);
+    const concurrent = createD1Storage(database);
+    await storage.migrate();
+    await storage.createWorkspace({ id: 'catalogue', name: 'Catalogue', owner });
+    await storage.setMembership({ workspaceId: 'catalogue', actor: owner, member: editor, role: 'member' });
+    assert.equal(await storage.getInstanceCatalogue(editor), null);
+    await assert.rejects(storage.saveInstanceCatalogue({
+      actor: editor, expectedVersion: null, catalogueVersion: 'catalogue-1', content: { taxonomy: [] },
+      createdAt: new Date().toISOString(),
+    }), AuthorizationError);
+
+    const saved = await storage.saveInstanceCatalogue({
+      actor: owner, expectedVersion: null, catalogueVersion: 'catalogue-1', content: { taxonomy: [1] },
+      createdAt: new Date().toISOString(),
+    });
+    assert.deepEqual(await storage.getInstanceCatalogue(editor), saved);
+    await assert.rejects(storage.saveInstanceCatalogue({
+      actor: owner, expectedVersion: null, catalogueVersion: 'catalogue-2', content: { taxonomy: [2] },
+      createdAt: new Date().toISOString(),
+    }), RevisionConflictError);
+    assert.equal((await storage.getInstanceCatalogue(editor, 'catalogue-1'))?.catalogueVersion, 'catalogue-1');
+    const competing = await Promise.allSettled([
+      storage.saveInstanceCatalogue({ actor: owner, expectedVersion: 'catalogue-1', catalogueVersion: 'catalogue-2',
+        content: { taxonomy: [2] }, createdAt: new Date().toISOString() }),
+      concurrent.saveInstanceCatalogue({ actor: owner, expectedVersion: 'catalogue-1', catalogueVersion: 'catalogue-3',
+        content: { taxonomy: [3] }, createdAt: new Date().toISOString() }),
+    ]);
+    assert.equal(competing.filter(result => result.status === 'fulfilled').length, 1);
+    const rejected = competing.find(result => result.status === 'rejected');
+    assert.ok(rejected && rejected.status === 'rejected');
+    assert.ok(rejected.reason instanceof RevisionConflictError);
+    await assert.rejects(storage.exportMigration(['catalogue'], 'test operator'), /instance catalogue separately/u);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
 test('D1 commits a document revision and its audit/change records atomically', async () => {
   const miniflare = createMiniflare({ DB: 'workspace-platform-d1-test' });
 

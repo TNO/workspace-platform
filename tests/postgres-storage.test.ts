@@ -371,3 +371,25 @@ test('restores a synthetic PostgreSQL dump and recovers a document', { skip, tim
   assert.ok(document);
   assert.equal(document.revision, 2);
 });
+
+test('PostgreSQL serializes instance catalogue publication and preserves historical versions', { skip, timeout: 120_000 }, async () => {
+  const database = requireStorage();
+  const concurrent = newPool();
+  const { owner, workspaceId } = await createWorkspace('Instance catalogue');
+  const member = { issuer: owner.issuer, subject: randomUUID() };
+  await database.setMembership({ workspaceId, actor: owner, member, role: 'member' });
+  const publications = await Promise.allSettled([
+    database.saveInstanceCatalogue({ actor: owner, expectedVersion: null, catalogueVersion: 'catalogue-a',
+      content: { taxonomy: ['a'] }, createdAt: new Date().toISOString() }),
+    concurrent.saveInstanceCatalogue({ actor: owner, expectedVersion: null, catalogueVersion: 'catalogue-b',
+      content: { taxonomy: ['b'] }, createdAt: new Date().toISOString() }),
+  ]);
+  assert.equal(publications.filter(result => result.status === 'fulfilled').length, 1);
+  const rejected = publications.find(result => result.status === 'rejected');
+  assert.ok(rejected && rejected.status === 'rejected');
+  assert.ok(rejected.reason instanceof RevisionConflictError);
+  const latest = await database.getInstanceCatalogue(member);
+  assert.ok(latest);
+  assert.deepEqual(await database.getInstanceCatalogue(member, latest.catalogueVersion), latest);
+  await assert.rejects(database.exportMigration([workspaceId], 'test operator'), /instance catalogue separately/u);
+});

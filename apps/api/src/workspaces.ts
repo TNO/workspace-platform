@@ -31,6 +31,26 @@ export interface WorkspaceApiOptions {
   resolveProfile?: OidcProfileResolver;
 }
 
+function isBoundedJsonValue(value: unknown): value is JsonValue {
+  const pending: Array<{ value: unknown; depth: number }> = [{ value, depth: 0 }];
+  while (pending.length) {
+    const item = pending.pop()!;
+    if (item.depth > 64) return false;
+    if (item.value === null || typeof item.value === 'string' || typeof item.value === 'boolean') continue;
+    if (typeof item.value === 'number') {
+      if (!Number.isFinite(item.value)) return false;
+      continue;
+    }
+    if (Array.isArray(item.value)) {
+      for (const child of item.value) pending.push({ value: child, depth: item.depth + 1 });
+      continue;
+    }
+    if (!isRecord(item.value)) return false;
+    for (const child of Object.values(item.value)) pending.push({ value: child, depth: item.depth + 1 });
+  }
+  return true;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -106,6 +126,11 @@ export function createWorkspaceApi({
   app.use('/api/v1/invitations/*', authenticate);
   app.use('/api/v1/me', authenticate);
   app.use('/api/v1/me/*', authenticate);
+  app.use('/api/v1/instance/catalogue', async (context, next) => {
+    context.header('cache-control', 'no-store');
+    await next();
+  });
+  app.use('/api/v1/instance/catalogue', authenticate);
   app.use('/api/v1/admin/*', authenticate);
   app.use('/api/v1/admin/*', async (context, next) => {
     if (!(await canAdminister(context.get('principal')))) return jsonResponseError(context, 'forbidden', 403);
@@ -119,10 +144,42 @@ export function createWorkspaceApi({
     maxSize: 2_000_000,
     onError: (context) => context.json({ error: { code: 'payload_too_large' } }, 413),
   }));
+  app.use('/api/v1/instance/catalogue', bodyLimit({
+    maxSize: 2_000_000,
+    onError: context => context.json({ error: { code: 'payload_too_large' } }, 413),
+  }));
   app.use('/api/v1/workspaces/:workspaceId/documents/:documentId/comments', bodyLimit({
     maxSize: 16_384,
     onError: context => context.json({ error: { code: 'payload_too_large' } }, 413),
   }));
+
+  app.get('/api/v1/instance/catalogue', async context => {
+    const version = context.req.query('version');
+    if (version !== undefined && (!version || version.length > 200)) {
+      return jsonResponseError(context, 'invalid_request', 400);
+    }
+    const catalogue = await storage.getInstanceCatalogue(context.get('principal'), version);
+    if (!catalogue) return jsonResponseError(context, 'not_found', 404);
+    return context.json(catalogue);
+  });
+  app.put('/api/v1/instance/catalogue', async context => {
+    const body: unknown = await context.req.json().catch(() => null);
+    if (!isRecord(body) || !(body.expectedVersion === null
+      || (typeof body.expectedVersion === 'string' && !!body.expectedVersion && body.expectedVersion.length <= 200))
+      || typeof body.catalogueVersion !== 'string' || !body.catalogueVersion || body.catalogueVersion.length > 200
+      || !isBoundedJsonValue(body.content)
+      || new TextEncoder().encode(JSON.stringify(body.content)).length > 1_900_000) {
+      return jsonResponseError(context, 'invalid_request', 400);
+    }
+    const catalogue = await storage.saveInstanceCatalogue({
+      actor: context.get('principal'),
+      expectedVersion: body.expectedVersion,
+      catalogueVersion: body.catalogueVersion,
+      content: body.content,
+      createdAt: now(),
+    });
+    return context.json(catalogue, 201);
+  });
 
   app.get('/api/v1/me', async (context) => {
     const actor = context.get('principal');

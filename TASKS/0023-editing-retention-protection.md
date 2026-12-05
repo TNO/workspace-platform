@@ -36,7 +36,7 @@ editing lock or a reliable indication that an interrupted editor has finished.
 - Continuing alongside task 0022; preserve its schema-11 migration compatibility.
 - Implemented persistent per-session holds with explicit editor release and
   privacy-operator recovery. SQLite, D1 and PostgreSQL retention checks protect
-  held documents; migration schema 12 preserves holds and upgrades schema-10/11
+  held documents; migration schema 13 preserves holds and upgrades schema-10/11
   backups. The managed editor acquires protection before editing and warns that
   it does not persist unsaved text. No remote schema or deployment was changed.
 - User chose operator-only recovery for interrupted sessions. The editor keeps

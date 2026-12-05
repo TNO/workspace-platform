@@ -189,7 +189,7 @@ test('operator commands require explicit policy, dry-run without mutation and re
     const target = createSqliteStorage(new DatabaseSync(targetPath));
     try {
       await source.migrate();
-      assert.equal(await target.schemaVersion(), 12);
+      assert.equal(await target.schemaVersion(), 13);
       await source.registerUser(sourceOwner, '2030-01-01T00:00:00.000Z');
       await target.registerUser(targetOwner, '2030-01-01T00:00:00.000Z', undefined, 'Verified target');
       await source.createWorkspace({ id: 'source', name: 'Confidential migration fixture', owner: sourceOwner });

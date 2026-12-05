@@ -21,10 +21,12 @@ import type {
   DeleteDocument,
   InvitationRecord,
   IdentityKey,
+  InstanceCatalogueVersion,
   ManagedWorkspace,
   PublishDocument,
   RateLimitRequest,
   SaveDocument,
+  SaveInstanceCatalogue,
   SaveWorkspaceContent,
   ShareSummary,
   SetWorkspaceMembership,
@@ -867,6 +869,62 @@ export function createSqlEngine(db: SqlDatabase): SqlEngineStorage {
         await insertAudit(db, { workspaceId, actor, action: 'document.editing-hold.release',
           entityId: rowString(hold, 'document_id'), createdAt: timestamp() });
       });
+    },
+    async getInstanceCatalogue(actor, catalogueVersion) {
+      const membership = await db.get(`SELECT 1 AS allowed FROM memberships m
+        JOIN workspaces w ON w.id = m.workspace_id
+        WHERE m.issuer = ? AND m.subject = ? AND m.active = 1 LIMIT 1`, actor.issuer, actor.subject);
+      if (!membership) throw new AuthorizationError();
+      const row = catalogueVersion === undefined
+        ? await db.get(`SELECT versions.catalogue_version, versions.content_json, versions.created_at
+          FROM instance_catalogue_state state
+          JOIN instance_catalogue_versions versions ON versions.catalogue_version = state.current_version
+          WHERE state.singleton_id = 1`)
+        : await db.get(`SELECT catalogue_version, content_json, created_at
+          FROM instance_catalogue_versions WHERE catalogue_version = ?`, catalogueVersion);
+      if (!row) return null;
+      return {
+        catalogueVersion: rowString(row, 'catalogue_version'),
+        content: parseJson(row.content_json),
+        createdAt: rowString(row, 'created_at'),
+      } satisfies InstanceCatalogueVersion;
+    },
+    async saveInstanceCatalogue(input: SaveInstanceCatalogue) {
+      if (!input.catalogueVersion || input.catalogueVersion.length > 200) throw new Error('Invalid catalogue version.');
+      const contentJson = stableJson(input.content);
+      if (new TextEncoder().encode(contentJson).length > 1_900_000) throw new Error('Catalogue content exceeds its size limit.');
+      const createdAt = timestamp(input.createdAt);
+      await transaction(async () => {
+        const administrator = await db.get(`SELECT 1 AS allowed FROM memberships m
+          JOIN workspaces w ON w.id = m.workspace_id
+          WHERE m.issuer = ? AND m.subject = ? AND m.active = 1 AND m.role IN ('owner', 'admin') LIMIT 1`,
+        input.actor.issuer, input.actor.subject);
+        if (!administrator) throw new AuthorizationError();
+        const state = await db.get('SELECT current_version FROM instance_catalogue_state WHERE singleton_id = 1');
+        if (!state || state.current_version !== input.expectedVersion) throw new RevisionConflictError();
+        if (await db.get('SELECT 1 AS present FROM instance_catalogue_versions WHERE catalogue_version = ?', input.catalogueVersion)) {
+          throw new RevisionConflictError();
+        }
+        await insertIdentity(db, input.actor, createdAt);
+        await db.run(`INSERT INTO instance_catalogue_versions
+          (catalogue_version, content_json, created_by_issuer, created_by_subject, created_at)
+          VALUES (?, ?, ?, ?, ?)`, input.catalogueVersion, contentJson, input.actor.issuer, input.actor.subject, createdAt);
+        const result = input.expectedVersion === null
+          ? await db.run(`UPDATE instance_catalogue_state SET current_version = ?
+            WHERE singleton_id = 1 AND current_version IS NULL`, input.catalogueVersion)
+          : await db.run(`UPDATE instance_catalogue_state SET current_version = ?
+            WHERE singleton_id = 1 AND current_version = ?`, input.catalogueVersion, input.expectedVersion);
+        if (result.changes !== 1) throw new RevisionConflictError();
+        await db.run(`INSERT INTO instance_catalogue_audit
+          (id, catalogue_version, actor_issuer, actor_subject, action, created_at)
+          VALUES (?, ?, ?, ?, 'catalogue.publish', ?)`,
+        randomUUID(), input.catalogueVersion, input.actor.issuer, input.actor.subject, createdAt);
+      });
+      return {
+        catalogueVersion: input.catalogueVersion,
+        content: input.content,
+        createdAt,
+      };
     },
     async setMembership(input: SetWorkspaceMembership) {
       const createdAt = timestamp();
