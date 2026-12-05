@@ -85,12 +85,21 @@ test('one immutable instance catalogue is readable by members and writable by wo
   assert.equal((await request('admin-token', 'PUT', { expectedVersion: 'catalogue-2', ...first })).status, 409);
   assert.equal((await request('admin-token', 'GET', undefined, '?version=catalogue-1')).status, 200);
   assert.equal((await request('admin-token', 'GET', undefined, '?version=missing')).status, 404);
-  const competing = await Promise.all([
+  const duplicateVersion = await Promise.all([
     request('admin-token', 'PUT', {
-      expectedVersion: 'catalogue-2', catalogueVersion: 'catalogue-3', content: { edition: 3 },
+      expectedVersion: 'catalogue-2', catalogueVersion: 'catalogue-same', content: { edition: 'a' },
     }),
     request('admin-token', 'PUT', {
-      expectedVersion: 'catalogue-2', catalogueVersion: 'catalogue-4', content: { edition: 4 },
+      expectedVersion: 'catalogue-2', catalogueVersion: 'catalogue-same', content: { edition: 'b' },
+    }),
+  ]);
+  assert.deepEqual(duplicateVersion.map(response => response.status).sort(), [201, 409]);
+  const competing = await Promise.all([
+    request('admin-token', 'PUT', {
+      expectedVersion: 'catalogue-same', catalogueVersion: 'catalogue-3', content: { edition: 3 },
+    }),
+    request('admin-token', 'PUT', {
+      expectedVersion: 'catalogue-same', catalogueVersion: 'catalogue-4', content: { edition: 4 },
     }),
   ]);
   assert.deepEqual(competing.map(response => response.status).sort(), [201, 409]);

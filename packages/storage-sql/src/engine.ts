@@ -906,9 +906,11 @@ export function createSqlEngine(db: SqlDatabase): SqlEngineStorage {
           throw new RevisionConflictError();
         }
         await insertIdentity(db, input.actor, createdAt);
-        await db.run(`INSERT INTO instance_catalogue_versions
+        const inserted = await db.run(`INSERT INTO instance_catalogue_versions
           (catalogue_version, content_json, created_by_issuer, created_by_subject, created_at)
-          VALUES (?, ?, ?, ?, ?)`, input.catalogueVersion, contentJson, input.actor.issuer, input.actor.subject, createdAt);
+          VALUES (?, ?, ?, ?, ?) ON CONFLICT(catalogue_version) DO NOTHING`,
+        input.catalogueVersion, contentJson, input.actor.issuer, input.actor.subject, createdAt);
+        if (inserted.changes !== 1) throw new RevisionConflictError();
         const result = input.expectedVersion === null
           ? await db.run(`UPDATE instance_catalogue_state SET current_version = ?
             WHERE singleton_id = 1 AND current_version IS NULL`, input.catalogueVersion)

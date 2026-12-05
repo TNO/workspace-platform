@@ -391,5 +391,17 @@ test('PostgreSQL serializes instance catalogue publication and preserves histori
   const latest = await database.getInstanceCatalogue(member);
   assert.ok(latest);
   assert.deepEqual(await database.getInstanceCatalogue(member, latest.catalogueVersion), latest);
+  const repeatedVersion = await Promise.allSettled([
+    database.saveInstanceCatalogue({ actor: owner, expectedVersion: latest.catalogueVersion,
+      catalogueVersion: 'catalogue-repeated', content: { taxonomy: ['repeated-a'] },
+      createdAt: new Date().toISOString() }),
+    concurrent.saveInstanceCatalogue({ actor: owner, expectedVersion: latest.catalogueVersion,
+      catalogueVersion: 'catalogue-repeated', content: { taxonomy: ['repeated-b'] },
+      createdAt: new Date().toISOString() }),
+  ]);
+  assert.equal(repeatedVersion.filter(result => result.status === 'fulfilled').length, 1);
+  const repeatedRejection = repeatedVersion.find(result => result.status === 'rejected');
+  assert.ok(repeatedRejection && repeatedRejection.status === 'rejected');
+  assert.ok(repeatedRejection.reason instanceof RevisionConflictError);
   await assert.rejects(database.exportMigration([workspaceId], 'test operator'), /catalogue reconciliation is not implemented/u);
 });

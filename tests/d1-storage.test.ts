@@ -143,6 +143,20 @@ test('D1 stores immutable instance catalogue versions with member-read and admin
     const rejected = competing.find(result => result.status === 'rejected');
     assert.ok(rejected && rejected.status === 'rejected');
     assert.ok(rejected.reason instanceof RevisionConflictError);
+    const active = await storage.getInstanceCatalogue(owner);
+    assert.ok(active);
+    const repeatedVersion = await Promise.allSettled([
+      storage.saveInstanceCatalogue({ actor: owner, expectedVersion: active.catalogueVersion,
+        catalogueVersion: 'catalogue-repeated', content: { taxonomy: ['repeated-a'] },
+        createdAt: new Date().toISOString() }),
+      concurrent.saveInstanceCatalogue({ actor: owner, expectedVersion: active.catalogueVersion,
+        catalogueVersion: 'catalogue-repeated', content: { taxonomy: ['repeated-b'] },
+        createdAt: new Date().toISOString() }),
+    ]);
+    assert.equal(repeatedVersion.filter(result => result.status === 'fulfilled').length, 1);
+    const repeatedRejection = repeatedVersion.find(result => result.status === 'rejected');
+    assert.ok(repeatedRejection && repeatedRejection.status === 'rejected');
+    assert.ok(repeatedRejection.reason instanceof RevisionConflictError);
     await assert.rejects(storage.exportMigration(['catalogue'], 'test operator'), /catalogue reconciliation is not implemented/u);
   } finally {
     await runtime.dispose();
