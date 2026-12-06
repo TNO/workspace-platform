@@ -125,28 +125,12 @@ export function createWorkspaceApi({
   }
 
   app.get('/api/v1/health', (context) => context.json({ status: 'ok' }));
-  for (const path of [
-    '/api/v1/me',
-    '/api/v1/me/*',
-    '/api/v1/workspaces/:workspaceId/directory',
-    '/api/v1/workspaces/:workspaceId/shares',
-    '/api/v1/workspaces/:workspaceId/shares/*',
-    '/api/v1/workspaces/:workspaceId/share-requests',
-    '/api/v1/workspaces/:workspaceId/documents',
-    '/api/v1/workspaces/:workspaceId/documents/*',
-    '/api/v1/workspaces/:workspaceId/documents/:documentId/grants',
-    '/api/v1/workspaces/:workspaceId/sync',
-    '/api/v1/workspaces/:workspaceId/received',
-  ]) app.use(path, preventStorage);
+  app.use('/api/v1/*', preventStorage);
   app.use('/api/v1/workspaces', authenticate);
   app.use('/api/v1/workspaces/*', authenticate);
   app.use('/api/v1/invitations/*', authenticate);
   app.use('/api/v1/me', authenticate);
   app.use('/api/v1/me/*', authenticate);
-  app.use('/api/v1/instance/catalogue', async (context, next) => {
-    context.header('cache-control', 'no-store');
-    await next();
-  });
   app.use('/api/v1/instance/catalogue', authenticate);
   app.use('/api/v1/admin/*', authenticate);
   app.use('/api/v1/admin/*', async (context, next) => {

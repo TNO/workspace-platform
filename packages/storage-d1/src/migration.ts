@@ -171,10 +171,6 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
     }
     const version = await currentSchemaVersion();
     if (version !== 13) throw new MigrationValidationError('Migration export requires schema version 13.');
-    const catalogue = await database.get('SELECT current_version FROM instance_catalogue_state WHERE singleton_id = 1');
-    if (!catalogue || catalogue.current_version !== null) {
-      throw new MigrationValidationError('Workspace migration is unavailable while an instance catalogue is active; catalogue reconciliation is not implemented.');
-    }
     const inIds = placeholders(workspaceIds.length);
     const parameters = workspaceIds;
     const rows = {} as Record<MigrationTable, MigrationRow[]>;
@@ -247,6 +243,12 @@ export function createD1MigrationStorage(database: D1SqlDatabase): MigrationStor
   return {
     async exportMigration(workspaceIds, operator) {
       const state = await exportState(workspaceIds);
+      // The current catalogue pointer can become non-null but cannot be cleared.
+      // Check after all reads so publication during export cannot be missed.
+      const catalogue = await database.get('SELECT current_version FROM instance_catalogue_state WHERE singleton_id = 1');
+      if (!catalogue || catalogue.current_version !== null) {
+        throw new MigrationValidationError('Workspace migration is unavailable while an instance catalogue is active; catalogue reconciliation is not implemented.');
+      }
       const id = randomUUID();
       await database.run(
         'INSERT INTO migration_audit (id, migration_id, operator, action, created_at) VALUES (?, ?, ?, ?, ?)',

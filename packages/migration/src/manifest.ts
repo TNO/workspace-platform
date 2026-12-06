@@ -202,7 +202,11 @@ export function upgradeMigrationState(state: MigrationState): MigrationState {
   if (state.schemaVersion === 13) return state;
   return {
     schemaVersion: 13,
-    tables: { ...state.tables, ...(state.schemaVersion === 10 ? { document_comments: [] } : {}), document_editing_holds: [] },
+    tables: {
+      ...state.tables,
+      ...(state.schemaVersion === 10 ? { document_comments: [] } : {}),
+      ...(state.schemaVersion < 12 ? { document_editing_holds: [] } : {}),
+    },
   };
 }
 

@@ -62,6 +62,7 @@ test('profile sync supplies names and verified emails for members without trusti
   });
   assert.equal((await sync()).status, 200);
   const response = await api.request('/api/v1/admin/workspaces/managed/members', { headers: { authorization: 'Bearer test-token' } });
+  assert.equal(response.headers.get('cache-control'), 'no-store');
   const { items } = await response.json();
   assert.equal(items[0].displayName, 'Member Name');
   assert.equal(items[0].verifiedEmail, 'member@example.test');

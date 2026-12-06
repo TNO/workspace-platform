@@ -29,6 +29,7 @@ test('a signed-in user creates a managed workspace, imports documents and explic
     documents: [{ title: 'First', steps: [] }, { title: 'Second' }],
   });
   assert.equal(imported.status, 201);
+  assert.equal(imported.headers.get('cache-control'), 'no-store');
   const documents = await imported.json() as Array<{ id: string; content: unknown }>;
   assert.equal(documents.length, 2);
   assert.deepEqual(documents[0]?.content, { title: 'First', steps: [] });

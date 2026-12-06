@@ -138,6 +138,7 @@ test('version-ten and version-eleven backups with documents remain restorable', 
     modules: true, script: 'export default { fetch() { return new Response("ok"); } };',
     compatibilityDate: '2025-01-01', d1Databases: { DB: 'legacy-comments', DB11: 'legacy-comments-11' },
   });
+
   const d1 = createD1Storage(await runtime.getD1Database('DB'));
   const d1v11 = createD1Storage(await runtime.getD1Database('DB11'));
   const owner = { issuer: 'https://identity.example.test/', subject: 'legacy-owner' };
@@ -175,6 +176,40 @@ test('version-ten and version-eleven backups with documents remain restorable', 
     }
   } finally {
     await Promise.all([source.close(), target.close(), target11.close(), d1.close(), d1v11.close()]);
+    await runtime.dispose();
+  }
+});
+
+test('version-twelve holds survive import and rollback with an active target catalogue', async () => {
+  const runtime = new Miniflare({
+    modules: true, script: 'export default { fetch() { return new Response("ok"); } };',
+    compatibilityDate: '2025-01-01', d1Databases: { DB: 'migration-catalogue-target' },
+  });
+  const source = createSqliteStorage(new DatabaseSync(':memory:'));
+  const sqlite = createSqliteStorage(new DatabaseSync(':memory:'));
+  const d1 = createD1Storage(await runtime.getD1Database('DB'));
+  const owner = { issuer: 'https://identity.example.test/', subject: 'migration-owner' };
+  const at = '2030-01-01T00:00:00.000Z';
+  const hold = '00000000-0000-4000-8000-000000000001';
+  try {
+    await Promise.all([source.migrate(), sqlite.migrate(), d1.migrate()]);
+    await source.createWorkspace({ id: 'imported', name: 'Imported', owner });
+    await source.saveDocument({ workspaceId: 'imported', documentId: 'held', actor: owner,
+      mutationId: 'create-held', expectedRevision: null, content: {}, updatedAt: at });
+    await source.createEditingHold('imported', 'held', owner, hold, at);
+    const state = { ...await source.exportMigration(['imported'], 'operator'), schemaVersion: 12 };
+    for (const target of [sqlite, d1]) {
+      await target.createWorkspace({ id: 'existing', name: 'Existing', owner });
+      await target.saveInstanceCatalogue({ actor: owner, expectedVersion: null, catalogueVersion: 'active',
+        content: {}, createdAt: at });
+      await target.stageMigration({ id: 'import', state, checksum: stateChecksum(state), operator: 'operator', recordedAt: at });
+      await target.commitMigration('import', 'operator', at);
+      assert.equal((await target.listEditingHolds('imported', owner, 'held'))[0]?.id, hold);
+      await assert.rejects(target.exportMigration(['imported'], 'operator'), /catalogue reconciliation is not implemented/u);
+      assert.equal((await target.rollbackMigration('import', 'operator', at)).status, 'rolled-back');
+    }
+  } finally {
+    await Promise.all([source.close(), sqlite.close(), d1.close()]);
     await runtime.dispose();
   }
 });
