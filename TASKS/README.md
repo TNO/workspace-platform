@@ -23,7 +23,7 @@ The sequence prioritizes a usable contract and local demo, then framework capabi
 
 ## Milestone 3 — Consumer adoption and readiness
 - [x] 0016 PAX standalone refactor
-- [ ] 0017 PAX managed integration *(in progress — instance catalogue and managed provider)*
+- [x] 0017 PAX managed integration *(local implementation; deployment not authorized)*
 - [ ] 0018 Pilot readiness *(blocked — needs 0011, 0013, 0017 and written approvals)*
 - [ ] 0019 Scenario Spark integration *(deferred — needs an async provider)*
 - [ ] 0020 Government readiness *(blocked — needs 0013, 0014, 0018, 0019 and authorized approvals)*

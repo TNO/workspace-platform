@@ -1,6 +1,6 @@
 # 0017 PAX managed integration
 
-Status: in_progress
+Status: done
 Priority: medium
 Subsystem: consumer
 Depends on: 0004, 0005, 0006, 0007, 0008, 0011
@@ -51,3 +51,9 @@ Add an opt-in managed mode for PAX while retaining its standalone editor and loc
   changes have not been pushed or deployed; the online staging instance does
   not yet contain this integration. The platform API has no grant-list
   endpoint, so grant operations require an exact issuer and subject.
+- 2026-12-06: Local composition commit `a77797a` adds remote-access
+  revalidation for open documents, including received shares. Access loss
+  clears managed content; checks run every 30 seconds while the document is
+  open, subject to browser scheduling and network availability. The PAX
+  synthetic integration and GUI tests pass. Deployment and real OIDC callback
+  verification remain separate, approval-gated work.
