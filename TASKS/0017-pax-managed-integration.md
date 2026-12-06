@@ -43,3 +43,11 @@ Add an opt-in managed mode for PAX while retaining its standalone editor and loc
   Workspace migration deliberately refuses active catalogues until a separate
   explicit catalogue reconciliation workflow exists. PAX managed editor/UI,
   revocation/cache handling, and deployment integration remain incomplete.
+- 2026-12-06: Local `TNO/pax` composition commit `d4ce57e` pins managed PAX
+  document, catalogue, grant, and sharing changes. Its synthetic in-process API
+  integration test covers catalogue, CAS, grants, sharing, and revocation;
+  source tests, typechecks, and the GUI build passed. The PAX session reports
+  that real deployment OIDC callback configuration remains untested. The
+  changes have not been pushed or deployed; the online staging instance does
+  not yet contain this integration. The platform API has no grant-list
+  endpoint, so grant operations require an exact issuer and subject.
