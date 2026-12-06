@@ -11,7 +11,7 @@ import {
   RevisionConflictError,
 } from '../packages/storage-contract/src/index.js';
 import { stateChecksum } from '../packages/migration/src/manifest.js';
-import { createD1Storage } from '../packages/storage-d1/src/index.js';
+import { createD1Storage, type D1Database, type D1PreparedStatement } from '../packages/storage-d1/src/index.js';
 import { createSqliteStorage } from '../packages/storage-sqlite/src/index.js';
 import { LATEST_SCHEMA_VERSION } from '../packages/storage-sql/src/migrations.js';
 import worker, { type WorkerEnv } from '../apps/cloudflare/src/index.js';
@@ -127,6 +127,7 @@ test('D1 stores immutable instance catalogue versions with member-read and admin
       actor: owner, expectedVersion: null, catalogueVersion: 'catalogue-1', content: { taxonomy: [1] },
       createdAt: new Date().toISOString(),
     });
+
     assert.deepEqual(await storage.getInstanceCatalogue(editor), saved);
     await assert.rejects(storage.saveInstanceCatalogue({
       actor: owner, expectedVersion: null, catalogueVersion: 'catalogue-2', content: { taxonomy: [2] },
@@ -158,6 +159,42 @@ test('D1 stores immutable instance catalogue versions with member-read and admin
     assert.ok(repeatedRejection && repeatedRejection.status === 'rejected');
     assert.ok(repeatedRejection.reason instanceof RevisionConflictError);
     await assert.rejects(storage.exportMigration(['catalogue'], 'test operator'), /catalogue reconciliation is not implemented/u);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test('D1 migration export rejects a catalogue published during its reads', async () => {
+  const runtime = createMiniflare({ DB: 'catalogue-export-race' });
+  try {
+    const database = await runtime.getD1Database('DB');
+    const storage = createD1Storage(database);
+    await storage.migrate();
+    await storage.createWorkspace({ id: 'race', name: 'Race', owner });
+    let injected = false;
+    const intercepted: D1Database = {
+      batch: statements => database.batch(statements),
+      prepare(sql) {
+        const statement = database.prepare(sql);
+        if (!sql.includes('FROM "documents" WHERE')) return statement;
+        const wrap = (prepared: D1PreparedStatement): D1PreparedStatement => ({
+          bind: (...values) => wrap(prepared.bind(...values)),
+          async all<Row>() {
+            if (!injected) {
+              injected = true;
+              await storage.saveInstanceCatalogue({ actor: owner, expectedVersion: null, catalogueVersion: 'race',
+                content: {}, createdAt: new Date().toISOString() });
+            }
+            return prepared.all<Row>();
+          },
+          run: () => prepared.run(),
+        });
+        return wrap(statement);
+      },
+    };
+    const racingStorage = createD1Storage(intercepted);
+    await assert.rejects(racingStorage.exportMigration(['race'], 'operator'), /catalogue reconciliation is not implemented/u);
+    assert.equal(injected, true);
   } finally {
     await runtime.dispose();
   }
