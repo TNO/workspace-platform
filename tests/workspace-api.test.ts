@@ -114,6 +114,78 @@ test('one immutable instance catalogue is readable by members and writable by wo
   await storage.close();
 });
 
+test('collaboration endpoints apply no-store to workspace, share, and grant responses', async () => {
+  const storage = createSqliteStorage(new DatabaseSync(':memory:'));
+  await storage.migrate();
+  await storage.createWorkspace({ id: 'source', name: 'Source', owner });
+  await storage.createWorkspace({ id: 'target', name: 'Target', owner: admin });
+  await storage.setMembership({ workspaceId: 'source', actor: owner, member, role: 'editor' });
+  await storage.setDirectoryListed('source', owner, true);
+  await storage.saveDocument({
+    workspaceId: 'source', documentId: 'script', actor: owner, mutationId: 'create-script',
+    expectedRevision: null, content: { script: true },
+  });
+  await storage.publishDocument({ workspaceId: 'source', documentId: 'script', actor: owner, revision: 1 });
+  await storage.saveDocument({
+    workspaceId: 'source', documentId: 'offered-script', actor: owner, mutationId: 'create-offered-script',
+    expectedRevision: null, content: { script: true },
+  });
+  await storage.publishDocument({ workspaceId: 'source', documentId: 'offered-script', actor: owner, revision: 1 });
+  const api = createWorkspaceApi({
+    storage,
+    cursorSecret: 'test-secret-with-more-than-thirty-two-bytes',
+    verifier: { async verify(token) {
+      const principal = identities.get(token);
+      if (!principal) throw new Error('test token rejected');
+      return principal;
+    } },
+  });
+  const request = (workspaceId: string, token: string, path: string, method = 'GET', body?: object) =>
+    api.request(`/api/v1/workspaces/${workspaceId}/${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+
+  const directory = await request('source', 'owner-token', 'directory');
+  assert.equal(directory.status, 200);
+  assert.equal(directory.headers.get('cache-control'), 'no-store');
+  const requestCreated = await request('target', 'admin-token', 'share-requests', 'POST', {
+    sourceWorkspaceId: 'source', documentId: 'script',
+  });
+  assert.equal(requestCreated.status, 201);
+  assert.equal(requestCreated.headers.get('cache-control'), 'no-store');
+  const requestedShare = await requestCreated.json() as { id: string };
+  const approved = await request('source', 'owner-token', `shares/${requestedShare.id}/approve`, 'POST', {
+    allowFork: false,
+  });
+  assert.equal(approved.status, 204);
+  assert.equal(approved.headers.get('cache-control'), 'no-store');
+  const requestedAcceptance = await request('target', 'admin-token', `shares/${requestedShare.id}/accept`, 'POST');
+  assert.equal(requestedAcceptance.status, 204);
+  assert.equal(requestedAcceptance.headers.get('cache-control'), 'no-store');
+  const offer = await request('source', 'owner-token', 'shares', 'POST', {
+    targetWorkspaceId: 'target', documentId: 'offered-script', allowFork: true,
+  });
+  assert.equal(offer.status, 201);
+  assert.equal(offer.headers.get('cache-control'), 'no-store');
+  const share = await offer.json() as { id: string };
+  const shares = await request('source', 'owner-token', 'shares');
+  assert.equal(shares.headers.get('cache-control'), 'no-store');
+  const accepted = await request('target', 'admin-token', `shares/${share.id}/accept`, 'POST');
+  assert.equal(accepted.status, 204);
+  assert.equal(accepted.headers.get('cache-control'), 'no-store');
+  const grant = await request('source', 'owner-token', 'documents/script/grants', 'PUT', {
+    issuer: member.issuer, subject: member.subject, permission: 'edit', granted: true,
+  });
+  assert.equal(grant.status, 204);
+  assert.equal(grant.headers.get('cache-control'), 'no-store');
+  const unauthenticated = await api.request('/api/v1/workspaces/source/shares');
+  assert.equal(unauthenticated.status, 401);
+  assert.equal(unauthenticated.headers.get('cache-control'), 'no-store');
+  await storage.close();
+});
+
 test('comments require access to the exact document revision', async () => {
   const storage = createSqliteStorage(new DatabaseSync(':memory:'));
   await storage.migrate();

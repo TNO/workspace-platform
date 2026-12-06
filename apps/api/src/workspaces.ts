@@ -128,8 +128,13 @@ export function createWorkspaceApi({
   for (const path of [
     '/api/v1/me',
     '/api/v1/me/*',
+    '/api/v1/workspaces/:workspaceId/directory',
+    '/api/v1/workspaces/:workspaceId/shares',
+    '/api/v1/workspaces/:workspaceId/shares/*',
+    '/api/v1/workspaces/:workspaceId/share-requests',
     '/api/v1/workspaces/:workspaceId/documents',
     '/api/v1/workspaces/:workspaceId/documents/*',
+    '/api/v1/workspaces/:workspaceId/documents/:documentId/grants',
     '/api/v1/workspaces/:workspaceId/sync',
     '/api/v1/workspaces/:workspaceId/received',
   ]) app.use(path, preventStorage);
